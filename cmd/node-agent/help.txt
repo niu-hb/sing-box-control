@@ -1,0 +1,32 @@
+Sing-box Control · 节点端
+
+用法
+  sbc-node [--config 路径] <命令> [参数]
+  默认配置 /etc/sing-box-control/agent.json
+  --config 是全局参数，写在命令前。
+
+命令
+  help、-h、--help
+      显示本页。直接执行 sbc-node 也会显示帮助。
+  version
+      显示程序版本。
+  status
+      查询所连接的管理端、最近采集与上报时间、待传队列及应用状态。
+  check
+      检查节点端配置是否可加载、校验。
+  configure --manager-url 地址 [--data-dir 目录] [--name 名称]
+            [--interface 网卡] [--ca-file 文件]
+            [--sample-interval 秒] [--report-interval 秒]
+      生成首次使用的配置文件。采集默认 10 秒，上报默认 30 秒。
+  enroll [--ticket-file 文件]
+      用一次性票据向管理端注册，并保存签发的节点凭据。
+  backup --output 文件 [--password-file 文件]
+      将节点配置、运行数据和节点凭据打包为加密备份。
+  restore --input 文件 --destination 新目录 [--password-file 文件]
+      解密备份并恢复到尚不存在的目录。
+  run
+      在前台启动节点端，通常由 systemd 调用。
+
+--ticket-file 和 --password-file 省略或设为 - 时从标准输入读取。
+直接运行 sbc-node status 查看基本状态，sudo sbc-node status 查看详细状态。
+管理命令使用 sudo sbc-node，密码和票据可通过标准输入提供。

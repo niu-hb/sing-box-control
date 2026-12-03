@@ -1,0 +1,100 @@
+name: Check and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Verify
+        run: |
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./...
+          go test ./...
+          if grep -q $'\r' install.sh; then exit 1; fi
+          bash -n install.sh
+          bash -n scripts/package-sing-box-stats.sh
+          python3 -c "import ast, pathlib; ast.parse(pathlib.Path('deploy/apply-sing-box-users.py').read_text())"
+          node --check internal/server/web/panel.js
+      - name: Build Linux releases
+        env:
+          BUILD_REF: ${{ github.ref_name }}
+          BUILD_REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          version=dev
+          if [[ "$BUILD_REF_TYPE" == tag ]]; then
+            [[ $BUILD_REF =~ ^v[0-9]+[.][0-9]+[.][0-9]+([-+][a-zA-Z0-9.-]+)?$ ]]
+            version="$BUILD_REF"
+          fi
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            work="$(mktemp -d)"
+            for binary in control-server node-agent; do
+              CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w -X sing-box-control/internal/core.Version=$version" -o "$work/$binary" "./cmd/$binary"
+            done
+            install -m 644 deploy/*.service config/compatibility.json "$work"
+            install -m 755 install.sh deploy/apply-sing-box-users.py "$work"
+            tar -C "$work" -czf "dist/sing-box-control-linux-$arch.tar.gz" control-server node-agent sing-box-control-server.service sing-box-control-agent.service install.sh compatibility.json apply-sing-box-users.py
+            rm -rf "$work"
+          done
+          cp install.sh dist/
+      - name: Read Stats package version
+        id: stats
+        run: |
+          set -euo pipefail
+          echo "ref=v$(jq -er '.sing_box.stats_package.upstream_version' config/compatibility.json)" >> "$GITHUB_OUTPUT"
+          echo "go=$(jq -er '.sing_box.stats_package.go_version' config/compatibility.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: SagerNet/sing-box
+          ref: ${{ steps.stats.outputs.ref }}
+          path: .sing-box-upstream
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ steps.stats.outputs.go }}
+          cache: false
+      - name: Package Stats-enabled sing-box
+        run: |
+          bash scripts/package-sing-box-stats.sh .sing-box-upstream dist
+          (cd dist && sha256sum sing-box-control-linux-*.tar.gz sing-box-stats_*.deb install.sh > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    needs: package
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-release
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes

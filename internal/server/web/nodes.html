@@ -1,0 +1,62 @@
+{{define "nodes"}}
+<section id="nodes">
+<div class="section-head"><h1>节点</h1>
+<nav class="selection-tabs" aria-label="节点范围"><a href="{{.Base}}nodes"{{if not .ShowArchived}} aria-current="true"{{end}}>当前节点</a><a href="?archived=1"{{if .ShowArchived}} aria-current="true"{{end}}>已归档</a></nav></div>
+<div class="card">
+{{if not .ShowArchived}}<form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>节点别名<input name="name" placeholder="可选，默认用系统主机名" maxlength="120"></label><button class="primary" name="action" value="node-create">注册节点并签发票据</button></form>{{end}}
+<div class="scroll"><table><thead><tr><th>节点</th><th>在线状态</th><th>最后心跳</th><th>sing-box</th><th>工作模式</th><th>协议入口</th><th>网卡流量</th></tr></thead><tbody>
+{{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{if .Archived}}<span class="state">已归档</span>{{else if .Online}}<span class="state online">在线</span>{{else}}<span class="state">离线</span>{{end}}</td><td>{{stamp .Heartbeat}}</td><td>{{.Status.SingBox}}</td><td>{{if .MonitoringOnly}}只监控{{else if .Heartbeat.IsZero}}待注册{{else}}托管 · {{if eq .Applied .DesiredRevision}}已同步{{else}}待应用{{end}}{{end}}</td><td>{{len .Endpoints}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
+{{else}}<tr><td colspan="7" class="empty">{{if $.ShowArchived}}暂无已归档节点。{{else}}还没有注册节点。{{end}}</td></tr>{{end}}</tbody></table></div></div>
+{{range .Nodes}}{{if eq .ID $.Selected}}{{$host := .}}
+<div class="record-layout">
+<div class="card record-card"><h2>{{.DisplayName}}</h2>
+{{if and (not .MonitoringOnly) (not .Heartbeat.IsZero)}}<p class="subtext">节点已应用版本 <strong>{{.Applied}}</strong> · 面板目标版本 <strong>{{.DesiredRevision}}</strong></p>{{end}}
+<div class="endpoint-grid">
+<label>系统主机名<input readonly value="{{with .Status.Hostname}}{{.}}{{else}}—{{end}}"></label>
+<label>上报来源 IP<input readonly value="{{with .ReportIP}}{{.}}{{else}}—{{end}}"></label>
+<label>网卡 IP<input readonly value="{{range .Status.IPs}}{{.}} {{else}}—{{end}}"></label>
+</div>
+<p class="subtext">网卡采集 {{stamp .Status.SampledAt}} · 待传 {{.Status.Pending}} · Clash {{.Status.Clash}} · 用户统计 {{.Status.Stats}} · 最后成功采样 {{stamp .Status.LastStatsAt}} · {{.Status.Apply}}</p>
+{{if .Archived}}
+<form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<button name="action" value="node-restore">恢复节点</button></form>
+<p class="subtext">恢复后需重签票据并重新注册。</p>
+{{else}}
+<form class="node-settings" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<label>节点别名<input name="name" value="{{.Name}}" maxlength="120" placeholder="默认用系统主机名"></label><label class="check"><input type="checkbox" name="drained" {{if .Drained}}checked{{end}}>从订阅排空节点</label><div class="action-row"><button name="action" value="node-save">保存节点</button>
+<button name="action" value="node-ticket">重签票据</button><button name="action" value="node-revoke" class="danger" data-confirm="吊销后节点将停止同步。继续吗？">吊销凭证</button></div><div class="action-row"><button name="action" value="node-archive" class="danger" data-confirm="归档会吊销该节点的上报凭证并下架订阅入口。现有客户端仍可连接独立运行的 sing-box。继续吗？">归档节点</button></div></form>{{end}}
+</div><div class="card record-card"><h2>协议入口</h2>
+{{if .Archived}}
+<ul class="endpoint-list">{{range .Endpoints}}<li>{{.Tag}} · {{.Protocol}} · {{.Server}}:{{.Port}}</li>{{else}}<li>暂无协议入口。</li>{{end}}</ul>
+{{else}}<nav class="selection-tabs" aria-label="选择协议入口">
+{{range .Endpoints}}<a href="?selected={{$host.ID}}&amp;endpoint={{.ID}}"{{if eq .ID $.SelectedEndpoint}} aria-current="true"{{end}}>{{.Tag}} · {{.Protocol}}</a>{{end}}
+<a href="?selected={{.ID}}&amp;endpoint=new"{{if eq $.SelectedEndpoint "new"}} aria-current="true"{{end}}>新增入口</a></nav>
+{{if or (eq $.SelectedEndpoint "new") (not .Endpoints)}}
+<form method="post" action="{{$.Base}}action" class="endpoint-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+{{template "endpoint-fields" $.EmptyEndpoint}}<button class="primary" name="action" value="endpoint-save">添加协议入口</button>
+</form>
+{{else}}
+{{range .Endpoints}}{{if eq .ID $.SelectedEndpoint}}
+<form method="post" action="{{$.Base}}action" class="endpoint-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$host.ID}}"><input type="hidden" name="endpoint" value="{{.ID}}">
+{{template "endpoint-fields" .}}<div class="inline"><button name="action" value="endpoint-save">保存协议入口</button><button name="action" value="endpoint-remove" class="danger" data-confirm="从订阅移除此端点？" formnovalidate>移除</button></div></form>
+{{end}}{{end}}{{end}}{{end}}
+</div></div>
+{{end}}{{end}}
+</section>
+{{end}}
+
+{{define "endpoint-fields"}}
+<div class="endpoint-grid">
+<label>协议<select name="protocol"><option value="vless" {{if eq .Protocol "vless"}}selected{{end}}>VLESS</option><option value="hysteria2" {{if eq .Protocol "hysteria2"}}selected{{end}}>Hysteria2</option><option value="anytls" {{if eq .Protocol "anytls"}}selected{{end}}>AnyTLS</option></select></label>
+<label>入站标签<input name="tag" value="{{.Tag}}" required maxlength="80"></label>
+<label>公开地址<input name="host" value="{{.Server}}" required></label>
+<label>端口<input name="port" type="number" min="1" max="65535" value="{{if .Port}}{{.Port}}{{end}}" required></label>
+<label>TLS 名称<input name="tls_name" value="{{.TLS.ServerName}}" required></label>
+<label data-protocol="vless">VLESS flow<input name="flow" value="{{.Flow}}" placeholder="xtls-rprx-vision"></label>
+<label data-protocol="vless">Reality 公钥<input name="reality_key" value="{{with .TLS.Reality}}{{.PublicKey}}{{end}}"></label>
+<label data-protocol="vless">Reality short ID<input name="reality_short_id" value="{{with .TLS.Reality}}{{.ShortID}}{{end}}"></label>
+<label data-protocol="hysteria2">Salamander 混淆密码<input name="obfs_password" type="password" autocomplete="new-password" placeholder="{{if .Obfs}}已配置，留空沿用{{else}}可选{{end}}"></label>
+{{if .Obfs}}<label class="check" data-protocol="hysteria2"><input type="checkbox" name="clear_obfs">清除混淆密码</label>{{end}}
+<label class="check"><input type="checkbox" name="published" {{if .Published}}checked{{end}}>发布到订阅</label>
+</div>
+{{end}}

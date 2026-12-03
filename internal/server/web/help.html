@@ -1,0 +1,25 @@
+{{define "help"}}
+<section id="help">
+<div class="section-head"><h1>帮助</h1></div>
+<div class="help-grid">
+<article class="card tools"><h2><a href="{{.Base}}overview">概览</a></h2>
+<p>节点和用户数量以未归档的记录为准，在线数量依据最近心跳计算。无记录的日期在图中留空，采集已知缺口会标记。</p>
+<p>网卡和代理总量按 UTC 累计最近 30 个自然日，包含今天。下方折线图显示最近 7 天。代理流量来自 sing-box Stats API，统计覆盖范围取决于实际采集和数据留存。</p></article>
+<article class="card tools"><h2><a href="{{.Base}}nodes">节点</a></h2>
+<p>先创建节点并签发一次性票据，再在对应机器上执行 <code>sudo sbc-node enroll</code>。可修改节点别名、重签票据、吊销凭证或归档节点。恢复节点后须重新注册。</p>
+<p>托管节点会应用用户变更并上报版本。监控节点由本机维护用户。协议入口参数用于生成订阅，实际入站监听由节点上的 sing-box 配置管理。排空节点会从后续订阅中移除其入口，已有客户端配置仍可连接。</p></article>
+<article class="card tools"><h2><a href="{{.Base}}users">用户</a></h2>
+<p>可以分配节点、启停用户、生成或重签订阅链接。重签订阅会让旧链接失效。轮换凭据会使旧订阅立即失效。托管节点应用新凭据或监控节点手动更换后，旧接入凭据才会失效。</p>
+<p>订阅支持复制和二维码。只保存摘要的旧令牌可以用原地址导入。用户流量可切换近 24 小时和近 30 天。归档会保留历史流量，恢复的用户须重新启用。</p></article>
+<article class="card tools"><h2><a href="{{.Base}}rules">订阅规则</a></h2>
+<p>在左侧编辑并保存草稿，在右侧查看预览和历史版本。发布后，客户端在下次获取订阅时收到新规则。可以恢复内置规则或发布历史版本。</p></article>
+<article class="card tools"><h2><a href="{{.Base}}transport">访问与证书</a></h2>
+<p>监听地址是控制服务在本机绑定的地址和端口，对外地址用于生成公开链接。使用 NAT 或反向代理时，需要核对两者的映射和证书域名。</p>
+<p>先预检再应用，也可撤销待应用设置。启用 HTTPS 后，同端口的明文 HTTP 请求会跳转到 HTTPS。修改管理端路径后，请从新地址登录。修改订阅前缀后，客户端需要更新地址，令牌可以沿用。下载入口只提供公开证书。</p></article>
+<article class="card tools"><h2><a href="{{.Base}}audit">审计</a></h2>
+<p>查看最近的节点注册、用户调整、凭据轮换、规则发布和访问设置变更。</p></article>
+<article class="card tools"><h2>登录与恢复</h2>
+<p>使用安装时创建的管理员账号登录。可在管理服务器执行 <code>sudo sbc-control admin reset-password</code> 重置密码。忘记入口可运行 <code>sbc-control status</code> 查询。</p></article>
+</div>
+</section>
+{{end}}

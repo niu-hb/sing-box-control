@@ -1,0 +1,44 @@
+{
+  "proxy_group": "肉包",
+  "forced_proxy_domains": [
+    "services.googleapis.cn",
+    "xn--ngstr-lra8j.com"
+  ],
+  "forced_direct_domains": [],
+  "forced_proxy_ip_cidrs": [
+    "1.1.1.1/32",
+    "8.8.8.8/32"
+  ],
+  "private_ip_cidrs": [
+    "127.0.0.0/8",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16"
+  ],
+  "fakeip_direct_suffixes": [
+    "msftconnecttest.com",
+    "msftncsi.com",
+    "stun.playstation.net",
+    "srv.nintendo.net"
+  ],
+  "fakeip_direct_patterns": [
+    "+.stun.*.*",
+    "+.stun.*.*.*",
+    "xbox.*.*.microsoft.com",
+    "*.*.xboxlive.com"
+  ],
+  "sets": {
+    "private": "geosite/private.srs",
+    "cn": "geosite/cn.srs",
+    "notcn": "geosite/geolocation-!cn.srs",
+    "ipcn": "geoip/cn.srs",
+    "telegram": "geoip/telegram.srs"
+  },
+  "fakeip_direct_regex": [
+    "(^|\\.)stun\\.[^.]+\\.[^.]+$",
+    "(^|\\.)stun\\.[^.]+\\.[^.]+\\.[^.]+$",
+    "^xbox\\.[^.]+\\.[^.]+\\.microsoft\\.com$",
+    "^[^.]+\\.[^.]+\\.xboxlive\\.com$"
+  ]
+}

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Page.Title}} · Sing-box Control</title><link rel="stylesheet" href="{{.Base}}assets/panel.css"><script defer src="{{.Base}}assets/panel.js"></script></head>
+<body><div class="layout">
+<aside class="sidebar"><a class="brand" href="{{.Base}}overview"><span class="mark" aria-hidden="true"></span><span>Sing-box Control</span></a>
+<nav aria-label="控制台导航">{{range .Navigation}}<a href="{{$.Base}}{{.Path}}"{{if eq .Path $.Page.Path}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav>
+<form method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="action" value="logout" class="quiet">退出登录</button></form>
+</aside>
+<main>
+<header class="mast"><p>节点控制台</p><a class="quiet" href="{{.Base}}{{.Page.Path}}{{if .ShowArchived}}?archived=1{{if .Selected}}&amp;selected={{.Selected}}{{end}}{{if .Period}}&amp;period={{.Period}}{{end}}{{else if .Selected}}?selected={{.Selected}}{{if .SelectedEndpoint}}&amp;endpoint={{.SelectedEndpoint}}{{end}}{{if .Period}}&amp;period={{.Period}}{{end}}{{end}}">刷新</a></header>
+{{if not .Secure}}<p class="warning">当前面板通过 HTTP 访问。公网链路上的会话和凭据以明文传输。</p>{{end}}
+{{if .Notice}}<div class="notice" role="status">{{.Notice}}{{if .Revealed}}<label>请立即复制，此值只显示一次<input readonly value="{{.Revealed}}" data-select></label>{{end}}</div>{{end}}
+{{if eq .Page.Path "overview"}}{{template "overview" .}}
+{{else if eq .Page.Path "nodes"}}{{template "nodes" .}}
+{{else if eq .Page.Path "users"}}{{template "users" .}}
+{{else if eq .Page.Path "rules"}}{{template "rules" .}}
+{{else if eq .Page.Path "transport"}}{{template "transport" .}}
+{{else if eq .Page.Path "audit"}}{{template "audit" .}}
+{{else if eq .Page.Path "help"}}{{template "help" .}}{{end}}
+
+</main></div></body></html>

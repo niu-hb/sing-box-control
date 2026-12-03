@@ -1,0 +1,49 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, system-ui, "Microsoft YaHei", sans-serif;
+  color: #eaf2ff;
+  background: #0b111b;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  min-height: 100vh;
+  min-height: 100svh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: clamp(1rem, 5vw, 3rem);
+  background: radial-gradient(ellipse at 74% 0%, #233858, transparent 57%), #0b111b;
+}
+
+.error-card {
+  width: min(100%, 32rem);
+  padding: clamp(1.4rem, 6vw, 3rem);
+  border: 1px solid #263852;
+  border-radius: 1rem;
+  background: linear-gradient(145deg, #152135, #101927);
+  box-shadow: 0 1.5rem 4rem #060b1366;
+}
+
+.brand {
+  margin: 0 0 1.6rem;
+  font-size: .9rem;
+  font-weight: 750;
+  color: #aabbd0;
+}
+
+.error-code {
+  color: #6ce8dd;
+  font-size: clamp(3.4rem, 12vw, 6rem);
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -.055em;
+}
+
+h1 {
+  margin: .85rem 0 .55rem;
+  font-size: clamp(1.5rem, 5vw, 2.3rem);
+}
+
+.details { margin: 0; color: #aabbd0; line-height: 1.6; }

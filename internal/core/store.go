@@ -1,0 +1,132 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Store runs SQLite with statement batches on stdin. Data and paths never enter a shell.
+type Store struct {
+	Path   string
+	Binary string
+}
+type Row struct {
+	Key   string
+	Value string
+}
+
+func Open(dir, binary string) (Store, error) {
+	s := Store{Path: filepath.Join(dir, "control.db"), Binary: binary}
+	if binary == "" {
+		s.Binary = "sqlite3"
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return s, err
+	}
+	f, err := os.OpenFile(s.Path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return s, err
+	}
+	if err = f.Close(); err != nil {
+		return s, err
+	}
+	err = s.Write(`CREATE TABLE IF NOT EXISTS records (bucket TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(bucket,key));
+CREATE TABLE IF NOT EXISTS traffic_daily (subject TEXT NOT NULL,source TEXT NOT NULL,day TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(subject,source,day));
+CREATE TABLE IF NOT EXISTS user_traffic_daily (node TEXT NOT NULL,user_id TEXT NOT NULL,day TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(node,user_id,day));
+CREATE TABLE IF NOT EXISTS traffic_gaps_daily (source TEXT NOT NULL,day TEXT NOT NULL,PRIMARY KEY(source,day));
+CREATE TABLE IF NOT EXISTS proxy_traffic_daily (node TEXT NOT NULL,day TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(node,day));
+CREATE TABLE IF NOT EXISTS user_traffic_hourly (user_id TEXT NOT NULL,hour TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(user_id,hour));
+CREATE INDEX IF NOT EXISTS user_traffic_hourly_by_hour ON user_traffic_hourly(hour);
+CREATE TABLE IF NOT EXISTS net_latest (node TEXT PRIMARY KEY, source TEXT NOT NULL, stamp TEXT NOT NULL, rx INTEGER NOT NULL, tx INTEGER NOT NULL);`)
+	return s, err
+}
+
+func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+func (s Store) run(sql string, jsonMode bool) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	options := []string{"-batch", "-bail", "-init", os.DevNull}
+	if jsonMode {
+		options = append(options, "-json")
+	}
+	cmd := exec.CommandContext(ctx, s.Binary, append(options, s.Path)...)
+	cmd.Stdin = strings.NewReader(".timeout 5000\nPRAGMA foreign_keys=ON;\nPRAGMA synchronous=FULL;\n" + sql + "\n")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("sqlite operation failed: %w", err)
+	}
+	return out, nil
+}
+
+func (s Store) Write(sql string) error {
+	_, err := s.run("BEGIN IMMEDIATE;\n"+sql+"\nCOMMIT;", false)
+	return err
+}
+
+func Put(bucket, key string, v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return "INSERT OR REPLACE INTO records VALUES (" + Quote(bucket) + "," + Quote(key) + "," + Quote(string(b)) + ");\n"
+}
+
+func Drop(bucket, key string) string {
+	return "DELETE FROM records WHERE bucket=" + Quote(bucket) + " AND key=" + Quote(key) + ";\n"
+}
+
+func (s Store) Query(sql string, out any) error {
+	b, err := s.run(sql, true)
+	if err != nil || len(bytes.TrimSpace(b)) == 0 {
+		return err
+	}
+	return json.Unmarshal(b, out)
+}
+
+func (s Store) Rows(bucket string, limit int) ([]Row, error) {
+	q := "SELECT key,value FROM records WHERE bucket=" + Quote(bucket) + " ORDER BY key"
+	if limit > 0 {
+		q += fmt.Sprintf(" LIMIT %d", limit)
+	}
+	b, err := s.run(q+";", true)
+	if err != nil || len(bytes.TrimSpace(b)) == 0 {
+		return nil, err
+	}
+	var rows []Row
+	err = json.Unmarshal(b, &rows)
+	return rows, err
+}
+
+func (s Store) Get(bucket, key string, v any) (bool, error) {
+	b, err := s.run("SELECT key,value FROM records WHERE bucket="+Quote(bucket)+" AND key="+Quote(key)+";", true)
+	if err != nil || len(bytes.TrimSpace(b)) == 0 {
+		return false, err
+	}
+	var rows []Row
+	if err = json.Unmarshal(b, &rows); err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal([]byte(rows[0].Value), v)
+}
+
+func (s Store) Snapshot(path string) error {
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("snapshot target must not exist")
+	}
+	_, err := s.run("VACUUM INTO "+Quote(path)+";", false)
+	return err
+}

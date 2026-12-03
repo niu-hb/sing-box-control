@@ -1,0 +1,5 @@
+Repository: https://github.com/MetaCubeX/meta-rules-dat
+Branch: sing
+Commit: 8c776d93e79d53537d5a31b5fd075b580657bf21
+Source: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/8c776d93e79d53537d5a31b5fd075b580657bf21/geo/
+Snapshot date: 2026-12-01

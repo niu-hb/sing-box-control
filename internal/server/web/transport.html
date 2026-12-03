@@ -1,0 +1,61 @@
+{{define "transport"}}
+<section id="transport">
+<div class="section-head"><h1>访问与证书</h1><span class="pill">{{.Transport.Mode}}</span></div>
+<div class="card tools transport-summary">
+<h2>当前入口</h2>
+<dl class="access-values">
+<div><dt>控制面板</dt><dd><a href="{{.PanelURL}}">{{.PanelURL}}</a></dd></div>
+<div><dt>监听地址</dt><dd><code>{{.Transport.Listen}}</code></dd></div>
+{{with index .Details "certificate_expires"}}<div><dt>证书到期</dt><dd>{{stamp .}} · <a href="{{$.Base}}certificate">下载公开证书</a></dd></div>{{end}}
+</dl>
+</div>
+
+{{if .PendingURL}}
+<div class="card tools transport-summary">
+<h2>待应用设置</h2>
+<dl class="access-values">
+<div><dt>控制面板</dt><dd><code>{{.PendingURL}}</code></dd></div>
+<div><dt>订阅前缀</dt><dd><code>{{.PendingSubscriptionURL}}</code></dd></div>
+{{if .Fingerprint}}<div><dt>证书 SHA-256</dt><dd><code>{{.Fingerprint}}</code> · <a href="{{.Base}}certificate?pending=1">下载公开证书</a></dd></div>{{end}}
+</dl>
+<form class="inline" method="post" action="{{.Base}}action">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>管理员密码<input name="password" type="password" required autocomplete="current-password"></label>
+<button class="primary" name="action" value="transport-apply">应用设置</button>
+<button name="action" value="transport-discard" formnovalidate>撤销待应用设置</button>
+</form>
+</div>
+{{end}}
+
+<div class="card tools transport-summary">
+<h2>编辑设置</h2>
+<form method="post" action="{{.Base}}action" enctype="multipart/form-data" class="transport transport-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<fieldset class="form-section"><legend>监听与路径</legend>
+<div class="form-grid">
+<label>监听地址<input name="listen" value="{{.Transport.Listen}}" required></label>
+<label>对外地址<input name="public_url" value="{{.Transport.PublicURL}}" type="url" required></label>
+<label>管理端路径<input name="panel_path" value="{{.Transport.PanelPath}}" placeholder="/sbc/panel/" maxlength="120" required></label>
+<label>订阅路径<input name="subscription_path" value="{{.Transport.SubscriptionPath}}" placeholder="/sbc/subscription/" maxlength="120" required></label>
+</div></fieldset>
+<fieldset class="form-section"><legend>传输与证书</legend>
+<div class="form-grid">
+<label class="field-wide">访问模式<select name="mode">
+<option value="http" {{if eq .Transport.Mode "http"}}selected{{end}}>HTTP</option>
+<option value="self-signed" {{if eq .Transport.Mode "self-signed"}}selected{{end}}>自签证书 HTTPS</option>
+<option value="files" {{if eq .Transport.Mode "files"}}selected{{end}}>服务器证书文件 HTTPS</option>
+<option value="uploaded" {{if eq .Transport.Mode "uploaded"}}selected{{end}}>上传证书 HTTPS</option>
+</select></label>
+<label data-mode="files" {{if ne .Transport.Mode "files"}}hidden{{end}}>证书文件路径<input name="certificate" value="{{.Transport.Certificate}}" {{if ne .Transport.Mode "files"}}disabled{{end}}></label>
+<label data-mode="files" {{if ne .Transport.Mode "files"}}hidden{{end}}>私钥路径<input name="key" value="{{.Transport.Key}}" {{if ne .Transport.Mode "files"}}disabled{{end}}></label>
+<label data-mode="uploaded" {{if ne .Transport.Mode "uploaded"}}hidden{{end}}>上传 PEM 证书<input name="cert_upload" type="file" {{if ne .Transport.Mode "uploaded"}}disabled{{end}}></label>
+<label data-mode="uploaded" {{if ne .Transport.Mode "uploaded"}}hidden{{end}}>上传 PEM 私钥<input name="key_upload" type="file" {{if ne .Transport.Mode "uploaded"}}disabled{{end}}></label>
+</div></fieldset>
+<div class="inline">
+<label>管理员密码<input name="password" type="password" required autocomplete="current-password"></label>
+<button name="action" value="transport-stage">预检设置</button>
+</div>
+</form>
+</div>
+</section>
+{{end}}

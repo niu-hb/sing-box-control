@@ -1,0 +1,39 @@
+Sing-box Control · 管理端
+
+用法
+  sbc-control [--config 路径] <命令> [参数]
+  默认配置 /etc/sing-box-control/server.json
+  --config 是全局参数，写在命令前。
+
+命令
+  help、-h、--help
+      显示本页。直接执行 sbc-control 也会显示帮助。
+  version
+      显示程序版本。
+  status
+      查询运行状态、监听地址、面板地址及证书信息。
+  check
+      检查管理端配置及访问入口所需文件。
+  configure [--data-dir 目录] [--mode http|self-signed|files]
+            [--listen 地址:端口] [--public-url 对外地址]
+            [--certificate 证书文件] [--key 私钥文件]
+            [--certificate-roots 目录1,目录2]
+      生成首次使用的配置文件。已有文件时拒绝覆盖。
+  init [--user 账号] [--password-file 文件]
+      初始化管理员和面板路径。账号默认 admin。
+  initialized
+      检查面板是否已初始化，供安装脚本通过退出码判断。
+  admin reset-password [--user 账号] [--password-file 文件]
+      重设管理员密码并使原登录会话失效。账号默认 admin。
+  transport rollback [--restart]
+      恢复上一份访问配置。加 --restart 时同时通过 systemd 重启服务。
+  backup --output 文件 [--password-file 文件]
+      将配置、运行数据和管理端持有的密钥打包为加密备份。
+  restore --input 文件 --destination 新目录 [--password-file 文件]
+      解密备份并恢复到尚不存在的目录。
+  run
+      在前台启动管理端，通常由 systemd 调用。
+
+--password-file 省略或设为 - 时从标准输入读取。指定文件时要求权限受限。
+直接运行 sbc-control status 查看基本状态，sudo sbc-control status 查看详细状态。
+管理命令使用 sudo sbc-control，密码和票据可通过标准输入提供。

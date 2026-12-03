@@ -1,0 +1,23 @@
+[Unit]
+Description=Sing-box Control node agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=sbc-agent
+Group=sbc-agent
+UMask=0077
+RuntimeDirectory=sing-box-control-agent
+RuntimeDirectoryMode=0755
+ExecStart=/usr/local/lib/sing-box-control/node-agent --config /etc/sing-box-control/agent.json run
+Restart=on-failure
+RestartSec=4s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/sing-box-control/agent
+
+[Install]
+WantedBy=multi-user.target

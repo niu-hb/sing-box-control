@@ -1,0 +1,168 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"sing-box-control/internal/agent"
+	"sing-box-control/internal/core"
+)
+
+const defaultConfig = "/etc/sing-box-control/agent.json"
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	original := args
+	f := flag.NewFlagSet("sbc-node", flag.ContinueOnError)
+	f.Usage = help
+	file := f.String("config", defaultConfig, "agent configuration file")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	args = f.Args()
+	if len(args) == 0 || args[0] == "help" {
+		help()
+		return nil
+	}
+	if args[0] == "version" {
+		fmt.Println(core.Version)
+		return nil
+	}
+	if args[0] == "restore" {
+		return restore(args[1:])
+	}
+	if args[0] == "status" && *file == defaultConfig && os.Geteuid() > 0 {
+		if cfg, err := os.Open(defaultConfig); errors.Is(err, os.ErrPermission) {
+			return core.BasicStatus("sing-box-control-agent.service")
+		} else if err == nil {
+			if err := cfg.Close(); err != nil {
+				return err
+			}
+		}
+	}
+	if os.Geteuid() == 0 && *file == defaultConfig {
+		switch args[0] {
+		case "enroll", "backup", "status", "check", "run":
+			return core.RunAs("sbc-agent", original)
+		}
+	}
+	c := core.AgentDefaults()
+	if args[0] == "configure" {
+		return configure(*file, c, args[1:])
+	}
+	if err := core.Load(*file, &c); err != nil {
+		return err
+	}
+	db, err := core.Open(c.DataDir, c.SQLite)
+	if err != nil {
+		return err
+	}
+	a, err := agent.New(c, db)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	switch args[0] {
+	case "check":
+		return nil
+	case "status":
+		data, err := a.Status()
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(data)
+	case "enroll":
+		f := flag.NewFlagSet("enroll", flag.ContinueOnError)
+		ticket := f.String("ticket-file", "-", "private file or - for stdin")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		return a.Enroll(ctx, *ticket)
+	case "run":
+		return a.Run(ctx)
+	case "backup":
+		f := flag.NewFlagSet("backup", flag.ContinueOnError)
+		output := f.String("output", "", "archive path")
+		passwordFile := f.String("password-file", "-", "private file or - for stdin")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *output == "" {
+			return errors.New("specify --output")
+		}
+		secret, err := core.ReadSecret(*passwordFile)
+		if err != nil {
+			return err
+		}
+		if err = core.Backup(db, c.DataDir, *file, *output, secret); err != nil {
+			return err
+		}
+		fmt.Println(*output)
+		return nil
+	}
+	return errors.New("unknown command; see help")
+}
+
+func configure(file string, c core.AgentConfig, args []string) error {
+	f := flag.NewFlagSet("configure", flag.ContinueOnError)
+	f.StringVar(&c.DataDir, "data-dir", c.DataDir, "data directory")
+	f.StringVar(&c.ManagerURL, "manager-url", "", "manager origin")
+	f.StringVar(&c.Name, "name", "", "node display name")
+	f.StringVar(&c.Interface, "interface", "", "monitored interface")
+	f.StringVar(&c.CAFile, "ca-file", "", "private trust root")
+	f.IntVar(&c.SampleInterval, "sample-interval", c.SampleInterval, "seconds between samples")
+	f.IntVar(&c.ReportInterval, "report-interval", c.ReportInterval, "seconds between reports")
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("configuration already exists")
+	}
+	return core.Save(file, c)
+}
+
+func restore(args []string) error {
+	f := flag.NewFlagSet("restore", flag.ContinueOnError)
+	file := f.String("input", "", "archive path")
+	dir := f.String("destination", "", "new data directory")
+	passwordFile := f.String("password-file", "-", "private file or - for stdin")
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	if *file == "" || *dir == "" {
+		return errors.New("specify --input and --destination")
+	}
+	secret, err := core.ReadSecret(*passwordFile)
+	if err != nil {
+		return err
+	}
+	return core.Restore(*file, *dir, secret)
+}
+
+//go:embed help.txt
+var helpText string
+
+func help() {
+	fmt.Print(helpText)
+}

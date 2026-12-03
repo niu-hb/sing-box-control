@@ -1,0 +1,21 @@
+{
+  "data_dir": "/var/lib/sing-box-control/server",
+  "sqlite": "sqlite3",
+  "bootstrap_user_name": "默认用户",
+  "bootstrap_uuid_file": "",
+  "bootstrap_credentials_file": "",
+  "transport": {
+    "mode": "http",
+    "listen": "0.0.0.0:2026",
+    "public_url": "http://192.0.2.10:2026",
+    "panel_path": "/sbc/panel/",
+    "subscription_path": "/sbc/subscription/"
+  },
+  "certificate_roots": [],
+  "trusted_proxies": [],
+  "session_minutes": 480,
+  "ticket_minutes": 15,
+  "heartbeat_misses": 3,
+  "traffic_retention_days": 30,
+  "subscription_quota_bytes": 0
+}

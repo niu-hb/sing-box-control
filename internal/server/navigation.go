@@ -1,0 +1,298 @@
+package server
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"sing-box-control/internal/core"
+	"sing-box-control/internal/subscription"
+)
+
+type panelPage struct {
+	Path  string
+	Title string
+}
+
+var panelNavigation = []panelPage{
+	{"overview", "概览"},
+	{"nodes", "节点"},
+	{"users", "用户"},
+	{"rules", "订阅规则"},
+	{"transport", "访问与证书"},
+	{"audit", "审计"},
+	{"help", "帮助"},
+}
+
+func findPanelPage(path string) (panelPage, bool) {
+	if path == "" {
+		path = "overview"
+	}
+	for _, page := range panelNavigation {
+		if page.Path == path {
+			return page, true
+		}
+	}
+	return panelPage{}, false
+}
+
+type panelFeedback struct {
+	Notice   string
+	Revealed string
+}
+
+func (s *Server) rememberFeedback(r *http.Request, page string, result panelFeedback) {
+	cookie, err := r.Cookie("sbc_session")
+	if err != nil {
+		return
+	}
+	key := core.Digest(cookie.Value)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.sessions[key]
+	if !ok || time.Now().After(current.Expires) {
+		return
+	}
+	if current.Feedback == nil {
+		current.Feedback = make(map[string]panelFeedback)
+	}
+	current.Feedback[page] = result
+	s.sessions[key] = current
+}
+
+func (s *Server) takeFeedback(r *http.Request, page string) panelFeedback {
+	cookie, err := r.Cookie("sbc_session")
+	if err != nil {
+		return panelFeedback{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := s.sessions[core.Digest(cookie.Value)]
+	result := current.Feedback[page]
+	delete(current.Feedback, page)
+	return result
+}
+
+func (s *Server) page(w http.ResponseWriter, r *http.Request) {
+	page, known := findPanelPage(r.PathValue("section"))
+	if !known {
+		s.notFound(w, r)
+		return
+	}
+	_, se, ok := s.authenticated(r)
+	if !ok {
+		s.render(w, "login.html", pageView{Base: s.panelPath(), Secure: s.protected(r), Page: page})
+		return
+	}
+	if r.PathValue("section") == "" {
+		http.Redirect(w, r, s.panelPath()+page.Path, http.StatusSeeOther)
+		return
+	}
+	var result panelFeedback
+	if r.Method == http.MethodGet {
+		result = s.takeFeedback(r, page.Path)
+	}
+	s.show(w, r, se, page, result)
+}
+
+func (s *Server) show(w http.ResponseWriter, r *http.Request, se session, page panelPage, result panelFeedback) {
+	view := pageView{
+		Base: s.panelPath(), CSRF: se.CSRF, Secure: s.protected(r), Page: page,
+		Selected: r.URL.Query().Get("selected"), SelectedEndpoint: r.URL.Query().Get("endpoint"),
+		Period: r.URL.Query().Get("period"), ShowArchived: r.URL.Query().Get("archived") == "1",
+		Navigation: panelNavigation, Notice: result.Notice, Revealed: result.Revealed,
+	}
+	if err := s.loadPanelPage(&view); err != nil {
+		http.Error(w, "页面数据暂不可用", http.StatusServiceUnavailable)
+		return
+	}
+	s.render(w, "panel.html", view)
+}
+
+func (s *Server) loadPanelPage(view *pageView) error {
+	if view.Page.Path == "help" {
+		return nil
+	}
+	if view.Page.Path == "transport" {
+		return s.loadTransportPage(view)
+	}
+
+	m, err := model(s.db)
+	if err != nil {
+		return err
+	}
+	switch view.Page.Path {
+	case "overview", "nodes", "users":
+		return s.loadTrafficPage(view, m)
+	case "rules":
+		view.Rules, view.Draft = m.Rules, string(m.Rules.Draft)
+		if !hasPolicy(m.Rules.Draft) {
+			view.Draft = string(subscription.Default())
+		}
+		view.RuleHistory, err = s.recentRevisions("rules")
+		if err == nil {
+			view.RulePreview, _ = s.previewPolicy(m, []byte(view.Draft))
+		}
+	case "audit":
+		view.Audit = m.Audit
+	}
+	return err
+}
+
+func (s *Server) loadTransportPage(view *pageView) error {
+	view.Transport = s.access.Current()
+	view.PanelURL = s.panelURL(view.Transport)
+	view.Details = s.access.Details()
+
+	var pending core.Transport
+	exists, err := s.db.Get("transport", "pending", &pending)
+	if err != nil || !exists {
+		return err
+	}
+	view.PendingURL = s.panelURL(pending)
+	view.PendingSubscriptionURL = core.URL(pending.PublicURL, route(pending.SubscriptionPath, core.DefaultSubscriptionPath))
+	if state, err := s.access.validate(pending); err == nil && state.Certificate != nil {
+		view.Fingerprint = core.Digest(string(state.Certificate.Certificate[0]))
+	}
+	return nil
+}
+
+func (s *Server) loadTrafficPage(view *pageView, m Model) error {
+	nodes, users, err := s.totals()
+	if err != nil {
+		return err
+	}
+	for _, node := range m.Nodes {
+		if node.Archived != (view.Page.Path == "nodes" && view.ShowArchived) {
+			continue
+		}
+		online := !node.Revoked && time.Since(node.Heartbeat) < core.Seconds(s.config.HeartbeatMisses*node.Interval)
+		if online {
+			view.Online++
+		}
+		if !node.Archived && !node.Revoked && !node.MonitoringOnly && node.DesiredRevision > node.Applied {
+			view.PendingNodes++
+		}
+		if !node.Status.LastStatsAt.IsZero() && node.Status.Stats == "已采集" && time.Since(node.Status.LastStatsAt) > core.Seconds(3*max(node.Interval, node.Status.SampleInterval, 10)) {
+			node.Status.Stats = "统计数据已过期"
+		}
+		traffic := nodes[node.ID]
+		view.Nodes = append(view.Nodes, nodeView{Node: node, Online: online, RX: traffic[0], TX: traffic[1]})
+	}
+	sort.Slice(view.Nodes, func(i, j int) bool { return view.Nodes[i].DisplayName() < view.Nodes[j].DisplayName() })
+
+	switch view.Page.Path {
+	case "overview":
+		view.Transport = s.access.Current()
+		for _, user := range m.Users {
+			if !user.Archived {
+				view.UserCount++
+			}
+		}
+		return s.loadOverviewTraffic(view, time.Now().UTC())
+	case "nodes":
+		if node, found := m.Nodes[view.Selected]; (!found || node.Archived != view.ShowArchived) && len(view.Nodes) > 0 {
+			view.Selected = view.Nodes[0].ID
+		}
+		for _, node := range view.Nodes {
+			if node.ID != view.Selected || view.SelectedEndpoint == "new" {
+				continue
+			}
+			found := false
+			for _, endpoint := range node.Endpoints {
+				if endpoint.ID == view.SelectedEndpoint {
+					found = true
+					break
+				}
+			}
+			if !found && len(node.Endpoints) > 0 {
+				view.SelectedEndpoint = node.Endpoints[0].ID
+			}
+		}
+	case "users":
+		for _, user := range m.Users {
+			if user.Archived != view.ShowArchived {
+				continue
+			}
+			view.Users = append(view.Users, s.userPageView(m, user, users[user.ID]))
+		}
+		sort.Slice(view.Users, func(i, j int) bool { return view.Users[i].Name < view.Users[j].Name })
+		if user, found := m.Users[view.Selected]; (!found || user.Archived != view.ShowArchived) && len(view.Users) > 0 {
+			view.Selected = view.Users[0].ID
+		}
+		if view.Period != "30d" {
+			view.Period = "24h"
+		}
+		for i := range view.Users {
+			item := &view.Users[i]
+			if item.ID != view.Selected {
+				continue
+			}
+			item.Traffic, err = s.userTraffic(item.ID, view.Period)
+			if err != nil {
+				return err
+			}
+			if item.Enabled && item.SubscriptionCiphertext != "" {
+				item.SubscriptionURL, err = s.subscriptionURL(item.User)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		view.UserHistory, err = s.recentRevisions("user-policy")
+	}
+	return err
+}
+
+func (s *Server) recentRevisions(bucket string) ([]uint64, error) {
+	var rows []struct{ Revision uint64 }
+	query := fmt.Sprintf("SELECT CAST(key AS INTEGER) revision FROM records WHERE bucket=%s ORDER BY key DESC LIMIT 20;", core.Quote(bucket))
+	if err := s.db.Query(query, &rows); err != nil {
+		return nil, err
+	}
+
+	revisions := make([]uint64, 0, len(rows))
+	for _, row := range rows {
+		revisions = append(revisions, row.Revision)
+	}
+	return revisions, nil
+}
+
+func panelActionDestination(action string) string {
+	switch {
+	case strings.HasPrefix(action, "node-"), strings.HasPrefix(action, "endpoint-"):
+		return "nodes"
+	case strings.HasPrefix(action, "user-"), action == "users-revert":
+		return "users"
+	case strings.HasPrefix(action, "rules-"):
+		return "rules"
+	case strings.HasPrefix(action, "transport-"):
+		return "transport"
+	default:
+		return ""
+	}
+}
+
+func (s *Server) redirectWithFeedback(w http.ResponseWriter, r *http.Request, destination string, result panelFeedback) {
+	s.rememberFeedback(r, destination, result)
+	query := url.Values{}
+	if strings.HasSuffix(r.PostForm.Get("action"), "-archive") {
+		query.Set("archived", "1")
+	}
+	if destination == "nodes" || destination == "users" {
+		if selected := r.PostForm.Get("id"); idPattern.MatchString(selected) {
+			query.Set("selected", selected)
+		}
+		if endpoint := r.PostForm.Get("endpoint"); destination == "nodes" && idPattern.MatchString(endpoint) {
+			query.Set("endpoint", endpoint)
+		}
+	}
+	target := s.panelPath() + destination
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}

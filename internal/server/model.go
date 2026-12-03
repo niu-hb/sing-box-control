@@ -1,0 +1,186 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"sort"
+	"time"
+
+	"sing-box-control/internal/core"
+	"sing-box-control/internal/protocol"
+	"sing-box-control/internal/subscription"
+)
+
+type Administrator struct{ Username, Hash string }
+type Node struct {
+	Archived                                     bool `json:",omitempty"`
+	ReportIP                                     string
+	ID, Name, TokenHash, PendingHash, TicketHash string
+	TicketUntil, Heartbeat                       time.Time
+	Revoked, Drained, MonitoringOnly             bool
+	Applied, DesiredRevision                     uint64
+	AppliedInbounds                              map[string]string
+	Interval                                     int
+	Status                                       protocol.Status
+	Endpoints                                    []subscription.Endpoint
+}
+
+func (n Node) DisplayName() string {
+	if n.Name != "" {
+		return n.Name
+	}
+	if n.Status.Hostname != "" {
+		return n.Status.Hostname
+	}
+	return "待注册主机"
+}
+
+type User struct {
+	Archived                   bool `json:",omitempty"`
+	StatsHosts                 map[string]bool
+	ID, Name, SubscriptionHash string
+	SubscriptionCiphertext     string
+	Enabled                    bool
+	Nodes                      []string
+	Credentials                map[string]string
+	CredentialRevision         uint64
+	Confirmed                  map[string]uint64
+}
+type Rules struct {
+	Revision  uint64
+	Published json.RawMessage
+	Draft     json.RawMessage
+}
+
+const modelVersion = 2
+
+type Model struct {
+	Version       int
+	DefaultUserID string
+	Bootstrapped  bool
+	Nodes         map[string]Node
+	Users         map[string]User
+	Revision      uint64
+	Rules         Rules
+	Audit         []string
+}
+
+func model(db core.Store) (Model, error) {
+	m := Model{Nodes: map[string]Node{}, Users: map[string]User{}, Revision: 1}
+	found, err := db.Get("settings", "model", &m)
+	if err != nil {
+		return m, err
+	}
+	if found && m.Version != modelVersion {
+		return m, errors.New("旧版状态目录不能用于本迭代，请备份后配置新状态目录")
+	}
+	m.Version = modelVersion
+	return m, nil
+}
+func CheckState(db core.Store) error {
+	_, err := model(db)
+	return err
+}
+
+func modelSQL(m Model) string { return core.Put("settings", "model", m) }
+
+func (m *Model) log(message string) {
+	m.Audit = append([]string{time.Now().UTC().Format(time.RFC3339) + "  " + message}, m.Audit...)
+	if len(m.Audit) > 150 {
+		m.Audit = m.Audit[:150]
+	}
+}
+
+func assigned(u User, nodeID string) bool {
+	for _, id := range u.Nodes {
+		if id == nodeID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) desired(m Model, nodeID string) (*protocol.Desired, error) {
+	users := make([]protocol.User, 0)
+	for _, u := range m.Users {
+		if u.Archived || !u.Enabled || !assigned(u, nodeID) {
+			continue
+		}
+		credentials, err := s.desiredCredentials(u)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, protocol.User{ID: u.ID, Credentials: credentials})
+	}
+	sort.Slice(users, func(i, j int) bool { return users[i].ID < users[j].ID })
+	return &protocol.Desired{Revision: m.Nodes[nodeID].DesiredRevision, Users: users, Digest: protocol.UserDigest(users)}, nil
+}
+
+func Initialize(db core.Store, username, password string, reset bool) error {
+	var admin Administrator
+	exists, err := db.Get("settings", "admin", &admin)
+	if err != nil {
+		return err
+	}
+	if exists && !reset {
+		return errors.New("administrator already exists")
+	}
+	if reset && (!exists || admin.Username != username) {
+		return errors.New("administrator does not exist")
+	}
+	if len(username) < 1 || len(username) > 100 {
+		return errors.New("invalid administrator username")
+	}
+	hash, err := core.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	return db.Write(core.Put("settings", "admin", Administrator{username, hash}))
+}
+
+func CheckInitialized(db core.Store) error {
+	var admin Administrator
+	ok, err := db.Get("settings", "admin", &admin)
+	if err == nil && !ok {
+		err = errors.New("run init to create the administrator")
+	}
+	return err
+}
+
+func (s *Server) bootstrap() error {
+	m, err := model(s.db)
+	if err != nil || m.Bootstrapped {
+		return err
+	}
+	m.Bootstrapped = true
+	name := s.config.BootstrapUserName
+	if name == "" || len(m.Users) > 0 {
+		return s.db.Write(modelSQL(m))
+	}
+	if len(name) > 120 {
+		return errors.New("default user name is too long")
+	}
+	id := core.UUID()
+	encrypted, err := s.initialCredentials()
+	if err != nil {
+		return err
+	}
+	m.Users[id] = User{ID: id, Name: name, Enabled: true, Credentials: encrypted}
+	m.DefaultUserID = id
+	m.log("创建默认接入用户")
+	return s.db.Write(modelSQL(m))
+}
+
+func assignDefault(m *Model, id string) {
+	u, ok := m.Users[m.DefaultUserID]
+	if !ok || u.Archived || !u.Enabled || assigned(u, id) {
+		return
+	}
+	u.Nodes = append(u.Nodes, id)
+	rememberStatsHosts(&u)
+	m.Users[u.ID] = u
+	m.Revision++
+	n := m.Nodes[id]
+	n.DesiredRevision = m.Revision
+	m.Nodes[id] = n
+}

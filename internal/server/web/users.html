@@ -1,0 +1,55 @@
+{{define "users"}}
+<section id="users"><div class="section-head"><h1>用户</h1>
+<nav class="selection-tabs" aria-label="用户范围"><a href="{{.Base}}users"{{if not .ShowArchived}} aria-current="true"{{end}}>当前用户</a><a href="?archived=1"{{if .ShowArchived}} aria-current="true"{{end}}>已归档</a></nav></div>
+<div class="card">{{if not .ShowArchived}}<form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>用户名称<input name="name" required maxlength="60"></label><fieldset><legend>分配节点</legend><div class="checks">{{range .Nodes}}<label class="check"><input type="checkbox" name="nodes" value="{{.ID}}">{{.DisplayName}}</label>{{else}}<span>暂无节点</span>{{end}}</div></fieldset><button class="primary" name="action" value="user-save">添加用户</button></form>
+{{if .UserHistory}}<form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>历史用户配置<select name="revision" required><option value="">选择版本</option>{{range .UserHistory}}<option value="{{.}}">版本 {{.}}</option>{{end}}</select></label><button name="action" value="users-revert" data-confirm="会用历史启用状态和节点分配生成新版本，并继续沿用当前凭据。继续吗？">恢复历史用户分配</button></form>{{end}}{{end}}<div class="scroll"><table><thead><tr><th>用户</th><th>状态</th><th>订阅</th><th>流量</th></tr></thead><tbody>
+{{range .Users}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}&amp;period={{$.Period}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.Name}}</a></th><td>{{if .Archived}}已归档{{else if .Enabled}}启用{{else}}停用{{end}}</td><td>{{if and .Enabled .SubscriptionHash}}启用{{else if .SubscriptionHash}}随用户停用{{else}}未签发或已停用{{end}}</td><td>{{if .StatsAvailable}}{{bytes .RX}} ↓ · {{bytes .TX}} ↑{{else}}{{if or .RX .TX}}{{bytes .RX}} ↓ · {{bytes .TX}} ↑ · {{end}}{{.StatsStatus}}{{end}}</td></tr>
+{{else}}<tr><td colspan="4" class="empty">{{if $.ShowArchived}}暂无已归档用户。{{else}}还没有用户。{{end}}</td></tr>{{end}}</tbody></table></div></div>
+{{range .Users}}{{if eq .ID $.Selected}}{{$user := .}}
+<div class="record-layout"><div class="card record-card">
+<h2>{{.Name}} · 接入设置</h2>
+{{if .Archived}}
+<p class="subtext">历史流量已保留。恢复后账号仍为停用状态。</p>
+<form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<button name="action" value="user-restore">恢复用户</button></form>
+{{else}}
+<form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<label>用户名称<input name="name" value="{{.Name}}" required></label>
+<fieldset><legend>分配节点</legend><div class="checks">{{range $.Nodes}}{{$node := .}}<label class="check"><input type="checkbox" name="nodes" value="{{.ID}}" {{range $user.Nodes}}{{if eq . $node.ID}}checked{{end}}{{end}}>{{.DisplayName}}</label>{{end}}</div></fieldset>
+<button name="action" value="user-save">更新分配</button></form>
+<form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<button name="action" value="user-toggle" data-confirm="托管节点同步后应用变更；监控节点需要在本机调整 sing-box。继续吗？">{{if .Enabled}}停用{{else}}启用{{end}}</button>
+<button name="action" value="user-subscription" {{if not .Ready}}disabled{{end}}>{{if .SubscriptionHash}}重签订阅{{else}}生成订阅{{end}}</button>
+{{if .SubscriptionHash}}<button name="action" value="user-disable-subscription" data-confirm="旧链接会立即失效。继续吗？">停用订阅</button>{{end}}
+<button name="action" value="user-rotate" class="danger" data-confirm="旧订阅立即失效。确认新凭据在节点应用后，再生成链接。继续吗？">轮换凭据</button>
+<button name="action" value="user-archive" class="danger" data-confirm="归档会停用用户并撤销订阅。托管节点将在同步后应用，监控节点需在本机移除凭据。继续吗？">归档用户</button>
+</form>
+{{if .SubscriptionURL}}<div class="subscription-block" data-subscription>
+<label>订阅地址<input type="url" readonly value="{{.SubscriptionURL}}" data-copy-value></label>
+<div class="inline"><button type="button" data-copy-subscription>复制地址</button><button type="button" data-show-subscription-qr aria-expanded="false">显示二维码</button><span role="status" data-copy-result></span></div>
+<img data-subscription-qr="{{$.Base}}subscription-qr/{{.ID}}" width="256" height="256" alt="订阅二维码" hidden>
+</div>
+{{else if and .Enabled .SubscriptionHash}}<form class="inline" method="post" action="{{$.Base}}action">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<label>已有订阅地址<input name="subscription" required maxlength="2048"></label><button name="action" value="user-import-subscription">保存现有链接以供复制</button></form>{{end}}
+<div class="endpoint-list">
+<form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<label>查看接入凭据<select name="protocol"><option value="vless">VLESS UUID</option><option value="hysteria2">Hysteria2 密码</option><option value="anytls">AnyTLS 密码</option></select></label><button name="action" value="user-credential">显示凭据</button></form>
+{{range .EndpointStates}}<form class="inline" method="post" action="{{$.Base}}action">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$user.ID}}"><input type="hidden" name="endpoint" value="{{.ID}}">
+<span>{{.Label}} · {{.State}}</span>{{if .ManuallyConfirmable}}<button name="action" value="user-confirm" data-confirm="已在节点上验证当前凭据可用？">确认本机已生效</button>{{end}}</form>{{end}}
+</div>{{end}}</div>
+<div class="card record-card">
+<h2>用户流量</h2>
+<nav class="selection-tabs" aria-label="选择流量时间范围">
+<a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}&amp;period=24h"{{if eq $.Period "24h"}} aria-current="true"{{end}}>近 24 小时</a>
+<a href="?selected={{.ID}}&amp;period=30d"{{if eq $.Period "30d"}} aria-current="true"{{end}}>近 30 天</a>
+</nav>
+<p class="subtext">汇总该用户在各节点的流量 · UTC</p>
+<div class="scroll user-traffic-table"><table><thead><tr><th>{{if eq $.Period "30d"}}日期{{else}}小时{{end}}</th><th>下载</th><th>上传</th></tr></thead><tbody>
+{{range .Traffic}}<tr><th>{{.Hour}}</th><td>{{bytes .RX}}</td><td>{{bytes .TX}}</td></tr>{{end}}
+</tbody></table></div>
+</div></div>
+{{end}}{{end}}</section>
+{{end}}

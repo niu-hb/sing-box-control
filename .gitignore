@@ -1,0 +1,12 @@
+/dist/
+/state/
+/bin/
+*.db
+*.db-*
+*.pem
+*.key
+*.exe
+*.backup
+*.secret
+/config/server.json
+/config/agent.json

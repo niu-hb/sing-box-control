@@ -1,0 +1,23 @@
+[Unit]
+Description=Sing-box Control management service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=sbc-server
+Group=sbc-server
+UMask=0077
+RuntimeDirectory=sing-box-control-server
+RuntimeDirectoryMode=0755
+ExecStart=/usr/local/lib/sing-box-control/control-server --config /etc/sing-box-control/server.json run
+Restart=on-failure
+RestartSec=4s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/sing-box-control/server
+
+[Install]
+WantedBy=multi-user.target
