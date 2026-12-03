@@ -1,0 +1,175 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"sing-box-control/internal/core"
+)
+
+const (
+	quotaPermanent = "permanent"
+	quotaMonthly   = "monthly"
+	quotaFixed     = "fixed"
+	quotaStartForm = "2006-01-02T15:04"
+	lastQuotaYear  = 9999
+)
+
+type trafficPlan struct {
+	Mode       string
+	QuotaBytes *uint64    `json:",omitempty"`
+	Start      *time.Time `json:",omitempty"`
+	Months     int        `json:",omitempty"`
+	Enforce    bool       `json:",omitempty"`
+}
+
+func (u User) Plan() trafficPlan {
+	if u.TrafficPlan != nil {
+		return *u.TrafficPlan
+	}
+	return trafficPlan{Mode: quotaMonthly}
+}
+
+func (p trafficPlan) QuotaInput() string {
+	if p.QuotaBytes == nil {
+		return ""
+	}
+	return strconv.FormatUint(*p.QuotaBytes, 10)
+}
+
+func (p trafficPlan) StartInput() string {
+	if p.Start == nil {
+		return ""
+	}
+	return p.Start.UTC().Format(quotaStartForm)
+}
+
+func parseTrafficPlan(form url.Values) (*trafficPlan, error) {
+	p := &trafficPlan{Mode: form.Get("traffic_mode"), Enforce: form.Get("traffic_enforce") == "on"}
+	if raw := strings.TrimSpace(form.Get("traffic_quota_bytes")); raw != "" {
+		quota, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return nil, errors.New("流量总量须为非负整数（字节）")
+		}
+		p.QuotaBytes = &quota
+	}
+	switch p.Mode {
+	case quotaPermanent, quotaMonthly:
+		return p, nil
+	case quotaFixed:
+		start, err := time.Parse(quotaStartForm, form.Get("traffic_start"))
+		if err != nil || start.Year() < 1 {
+			return nil, errors.New("请填写有效的 UTC 开始时间")
+		}
+		months, err := strconv.Atoi(form.Get("traffic_months"))
+		maxMonths := (lastQuotaYear-start.Year())*12 + int(time.December-start.Month())
+		if err != nil || months < 1 || months > maxMonths {
+			return nil, errors.New("有效期须为正整数月，且到期年份不能超过 9999")
+		}
+		p.Start, p.Months = &start, months
+		return p, nil
+	default:
+		return nil, errors.New("请选择有效的流量有效期")
+	}
+}
+
+func quotaMinute(t time.Time) int64 {
+	return t.Truncate(time.Minute).Unix() / int64(time.Minute/time.Second)
+}
+
+func (p trafficPlan) window(now time.Time) (start, expiry time.Time) {
+	switch p.Mode {
+	case quotaMonthly:
+		start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		expiry = start.AddDate(0, 1, 0)
+	case quotaFixed:
+		start = p.Start.UTC()
+		// Use the target month's last day when the original day does not exist.
+		first := time.Date(start.Year(), start.Month()+time.Month(p.Months), 1,
+			start.Hour(), start.Minute(), 0, 0, time.UTC)
+		lastDay := first.AddDate(0, 1, -1).Day()
+		expiry = first.AddDate(0, 0, min(start.Day(), lastDay)-1)
+	}
+	return start, expiry
+}
+
+type quotaUsage struct {
+	RX, TX, Total uint64
+	Expiry        time.Time
+	Remaining     int64
+}
+
+func (u quotaUsage) writeHeaders(header http.Header) {
+	info := fmt.Sprintf("upload=%d; download=%d; total=%d", u.TX, u.RX, u.Total)
+	if !u.Expiry.IsZero() {
+		info += fmt.Sprintf("; expire=%d", u.Expiry.Unix())
+		header.Set("Subscription-Remaining-Seconds", strconv.FormatInt(u.Remaining, 10))
+	}
+	header.Set("Subscription-Userinfo", info)
+}
+
+func (s *Server) subscriptionUsage(u User, now time.Time) (quotaUsage, error) {
+	p := u.Plan()
+	usage := quotaUsage{Total: s.config.SubscriptionQuotaBytes}
+	if p.QuotaBytes != nil {
+		usage.Total = *p.QuotaBytes
+	}
+	start, expiry := p.window(now.UTC())
+	var rows []quotaPeriod
+	if err := s.db.Query("SELECT "+quotaColumns+" FROM user_quota_periods WHERE user_id="+core.Quote(u.ID)+" ORDER BY start_at DESC LIMIT 1;", &rows); err != nil {
+		return quotaUsage{}, err
+	}
+	if len(rows) != 0 {
+		period := rows[0]
+		usage.Total = period.limit()
+		start = time.Unix(period.StartAt, 0)
+		expiry = time.Time{}
+		if period.EndAt != nil {
+			expiry = time.Unix(*period.EndAt, 0)
+		}
+		if !now.Before(start) {
+			usage.RX, usage.TX = period.RX, period.TX
+		}
+	}
+	if !expiry.IsZero() {
+		usage.Expiry = expiry
+		usage.Remaining = max(0, expiry.Unix()-now.Unix())
+	}
+	return usage, nil
+}
+
+func (s *Server) backfillQuotaTraffic() error {
+	const marker = "quota-traffic-v1"
+	found, err := s.db.Get("settings", marker, new(bool))
+	if err != nil || found {
+		return err
+	}
+	pending := "NOT EXISTS (SELECT 1 FROM records WHERE bucket='settings' AND key=" + core.Quote(marker) + ")"
+	// Some days only have a daily aggregate left after retention. Keep its
+	// residual at midnight, since its original times cannot be recovered.
+	return s.db.Write(`
+INSERT INTO user_quota_traffic
+SELECT json_extract(j.value,'$.Subject'), unixepoch(substr(r.key,1,16)||':00Z')/60,
+       sum(json_extract(j.value,'$.RX')), sum(json_extract(j.value,'$.TX'))
+FROM records r,json_each(r.value,'$.Traffic') j
+WHERE ` + pending + ` AND r.bucket='traffic' AND json_extract(j.value,'$.Source')='user'
+GROUP BY 1,2 HAVING sum(json_extract(j.value,'$.RX'))<>0 OR sum(json_extract(j.value,'$.TX'))<>0;
+WITH days AS (
+ SELECT user_id,unixepoch(day)/60 minute,unixepoch(day,'+1 day')/60 end_minute,sum(rx) rx,sum(tx) tx
+ FROM user_traffic_daily WHERE ` + pending + ` GROUP BY user_id,day
+), residual AS (
+ SELECT d.user_id,d.minute,max(0,d.rx-COALESCE(sum(q.rx),0)) rx,max(0,d.tx-COALESCE(sum(q.tx),0)) tx
+ FROM days d LEFT JOIN user_quota_traffic q
+ ON q.user_id=d.user_id AND q.minute>=d.minute AND q.minute<d.end_minute
+ GROUP BY d.user_id,d.minute
+)
+INSERT INTO user_quota_traffic
+SELECT user_id,minute,rx,tx FROM residual WHERE rx<>0 OR tx<>0
+ON CONFLICT(user_id,minute) DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx;
+` + core.Put("settings", marker, true))
+}

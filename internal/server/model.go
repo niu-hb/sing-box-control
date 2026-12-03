@@ -45,6 +45,9 @@ type User struct {
 	Credentials                map[string]string
 	CredentialRevision         uint64
 	Confirmed                  map[string]uint64
+	TrafficPlan                *trafficPlan `json:",omitempty"`
+	QuotaBlocked               bool         `json:",omitempty"`
+	QuotaBlockReason           string       `json:",omitempty"`
 }
 type Rules struct {
 	Revision  uint64
@@ -103,7 +106,7 @@ func assigned(u User, nodeID string) bool {
 func (s *Server) desired(m Model, nodeID string) (*protocol.Desired, error) {
 	users := make([]protocol.User, 0)
 	for _, u := range m.Users {
-		if u.Archived || !u.Enabled || !assigned(u, nodeID) {
+		if u.Archived || !u.Enabled || u.QuotaBlocked || !assigned(u, nodeID) {
 			continue
 		}
 		credentials, err := s.desiredCredentials(u)

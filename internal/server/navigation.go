@@ -186,7 +186,6 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 
 	switch view.Page.Path {
 	case "overview":
-		view.Transport = s.access.Current()
 		for _, user := range m.Users {
 			if !user.Archived {
 				view.UserCount++
@@ -233,6 +232,11 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 			}
 			item.Traffic, err = s.userTraffic(item.ID, view.Period)
 			if err != nil {
+				return err
+			}
+			query := fmt.Sprintf("SELECT %s FROM user_quota_periods WHERE user_id=%s ORDER BY start_at DESC LIMIT %d;",
+				quotaColumns, core.Quote(item.ID), displayedQuotaPeriods)
+			if err = s.db.Query(query, &item.QuotaPeriods); err != nil {
 				return err
 			}
 			if item.Enabled && item.SubscriptionCiphertext != "" {

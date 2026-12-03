@@ -95,10 +95,16 @@ func New(config core.ServerConfig, db core.Store) (*Server, error) {
 	if err := s.backfillHourlyTraffic(); err != nil {
 		return nil, err
 	}
+	if err := s.backfillNodeHours(); err != nil {
+		return nil, err
+	}
 	if err := s.backfillProxyTraffic(); err != nil {
 		return nil, err
 	}
 	if err := s.backfillTrafficGaps(); err != nil {
+		return nil, err
+	}
+	if err := s.backfillQuotaTraffic(); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -273,8 +279,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 func (s *Server) tidy(ctx context.Context) {
 	for {
 		before := time.Now().UTC().AddDate(0, 0, -s.config.TrafficRetentionDays).Format(stampKey)
+		keepSince := time.Now().UTC().AddDate(0, 0, -core.TrafficHistoryDays)
+		hourBefore := core.Quote(keepSince.Format(core.TrafficHourLayout))
+		dayBefore := core.Quote(keepSince.Format(time.DateOnly))
 		// Batch IDs are kept for deduplication; only retained chart payloads expire.
-		if err := s.db.Write("DELETE FROM records WHERE bucket='traffic' AND key<" + core.Quote(before) + "; DELETE FROM traffic_daily WHERE day<" + core.Quote(before[:10]) + "; DELETE FROM user_traffic_daily WHERE day<" + core.Quote(before[:10]) + "; DELETE FROM traffic_gaps_daily WHERE day<" + core.Quote(before[:10]) + "; DELETE FROM proxy_traffic_daily WHERE day<" + core.Quote(before[:10]) + "; DELETE FROM user_traffic_hourly WHERE hour<" + core.Quote(before[:13]) + ";"); err != nil {
+		if err := s.db.Write("DELETE FROM records WHERE bucket='traffic' AND key<" + core.Quote(before) + "; DELETE FROM traffic_daily WHERE day<" + dayBefore + "; DELETE FROM user_traffic_daily WHERE day<" + dayBefore + "; DELETE FROM traffic_gaps_daily WHERE day<" + dayBefore + "; DELETE FROM proxy_traffic_daily WHERE day<" + dayBefore + "; DELETE FROM user_traffic_hourly WHERE hour<" + hourBefore + "; DELETE FROM node_traffic_hourly WHERE hour<" + hourBefore + "; DELETE FROM net_traffic_snapshots WHERE period<" + dayBefore + " COLLATE BINARY;"); err != nil {
 			log.Print("traffic retention failed")
 		}
 		if !core.Wait(ctx, 6*time.Hour) {

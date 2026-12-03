@@ -26,7 +26,10 @@
 .selection-tabs a[aria-current], .row-selected { background: #192d45; }
 .row-selected a[aria-current] { color: var(--text); }
 .record-card form + form, .subscription-block, .record-card .endpoint-list { margin-top: .9rem; }
-.subscription-block > .inline { margin-top: .55rem; }
+.subscription-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: .5rem; }
+.subscription-actions button { white-space: nowrap; }
+.subscription-block [data-copy-result]:not(:empty) { display: block; margin-top: .5rem; }
+.endpoint-list select[name="protocol"] { width: auto; }
 .subscription-block img { display: block; margin-top: .65rem; max-width: 100%; height: auto; }
 .user-traffic-table { max-height: 29rem; }
 .user-traffic-table thead th { position: sticky; top: 0; }
@@ -52,6 +55,7 @@
 .node-settings { display: grid; gap: .75rem; }
 .action-row { display: flex; gap: .5rem; flex-wrap: wrap; }
 .action-row button { white-space: nowrap; }
+.node-settings .action-row { flex-wrap: nowrap; overflow-x: auto; padding: .2rem; }
 .transport-summary + .transport-summary { margin-top: 1rem; }
 .access-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem 1.4rem; margin: 1rem 0 0; }
 .access-values dt { color: var(--muted); font-size: .87rem; }
@@ -64,6 +68,3 @@
 @media (max-width: 680px) {
   .help-grid, .access-values, .transport-form .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
-
-.overview-coverage { color: var(--warn); margin: .65rem 0 0; }
-.coverage-mark { color: var(--warn); }

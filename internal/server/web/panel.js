@@ -27,6 +27,22 @@ document.querySelectorAll(".endpoint-form").forEach((form) => {
   update();
 });
 
+document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
+  const mode = plan.querySelector("[name=traffic_mode]");
+  const fields = plan.querySelectorAll("[data-traffic-fixed]");
+  const refresh = () => {
+    const fixed = mode.value === "fixed";
+    fields.forEach((field) => {
+      const input = field.querySelector("input");
+      field.hidden = !fixed;
+      input.disabled = !fixed;
+      input.required = fixed;
+    });
+  };
+  mode.addEventListener("change", refresh);
+  refresh();
+});
+
 document.querySelectorAll("[data-subscription]").forEach((details) => {
   const field = details.querySelector("[data-copy-value]");
   const result = details.querySelector("[data-copy-result]");
@@ -37,7 +53,7 @@ document.querySelectorAll("[data-subscription]").forEach((details) => {
       image.addEventListener("error", () => {
         image.hidden = true;
         qrButton.setAttribute("aria-expanded", "false");
-        qrButton.textContent = "显示二维码";
+        qrButton.textContent = "二维码";
         result.textContent = "二维码加载失败，可复制订阅地址。";
         image.removeAttribute("src");
       }, { once: true });
@@ -45,7 +61,7 @@ document.querySelectorAll("[data-subscription]").forEach((details) => {
     }
     image.hidden = !image.hidden;
     qrButton.setAttribute("aria-expanded", String(!image.hidden));
-    qrButton.textContent = image.hidden ? "显示二维码" : "隐藏二维码";
+    qrButton.textContent = image.hidden ? "二维码" : "隐藏二维码";
   });
   details.querySelector("[data-copy-subscription]").addEventListener("click", async () => {
     field.focus();
@@ -96,13 +112,8 @@ function drawTrafficChart(canvas, rows) {
     ctx.stroke();
   }
   ctx.textAlign = "center";
-  rows.forEach(({ day, gap, recorded }, i) => {
+  rows.forEach(({ day }, i) => {
     if (width >= 360 || i % 2 === 0) ctx.fillText(day, x(i), bottom + 15);
-    if (gap || !recorded) {
-      ctx.fillStyle = "#e8b76e";
-      ctx.fillText("!", x(i), top + 5);
-      ctx.fillStyle = "#a4b3ca";
-    }
   });
   for (const [key, color] of [["rx", "#55d8bf"], ["tx", "#8ab7fa"]]) {
     ctx.strokeStyle = color;
@@ -110,19 +121,12 @@ function drawTrafficChart(canvas, rows) {
     ctx.lineWidth = 2;
     ctx.setLineDash(key === "tx" ? [4, 3] : []);
     ctx.beginPath();
-    let connected = false;
     rows.forEach((row, i) => {
-      if (!row.recorded) {
-        connected = false;
-        return;
-      }
-      if (connected) ctx.lineTo(x(i), y(row[key]));
+      if (i > 0) ctx.lineTo(x(i), y(row[key]));
       else ctx.moveTo(x(i), y(row[key]));
-      connected = true;
     });
     ctx.stroke();
     rows.forEach((row, i) => {
-      if (!row.recorded) return;
       ctx.beginPath();
       ctx.arc(x(i), y(row[key]), key === "tx" ? 2 : 3, 0, Math.PI * 2);
       ctx.fill();
@@ -135,8 +139,6 @@ document.querySelectorAll("[data-traffic-chart]").forEach((canvas) => {
     day: dataset.day,
     rx: Number(dataset.rx),
     tx: Number(dataset.tx),
-    recorded: dataset.recorded === "true",
-    gap: dataset.gap === "true",
   }));
   const redraw = () => drawTrafficChart(canvas, rows);
   redraw();

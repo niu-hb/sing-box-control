@@ -13,6 +13,11 @@ import (
 	"time"
 )
 
+const (
+	TrafficHistoryDays = 365
+	TrafficHourLayout  = "2006-01-02T15"
+)
+
 // Store runs SQLite with statement batches on stdin. Data and paths never enter a shell.
 type Store struct {
 	Path   string
@@ -45,6 +50,24 @@ CREATE TABLE IF NOT EXISTS traffic_gaps_daily (source TEXT NOT NULL,day TEXT NOT
 CREATE TABLE IF NOT EXISTS proxy_traffic_daily (node TEXT NOT NULL,day TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(node,day));
 CREATE TABLE IF NOT EXISTS user_traffic_hourly (user_id TEXT NOT NULL,hour TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(user_id,hour));
 CREATE INDEX IF NOT EXISTS user_traffic_hourly_by_hour ON user_traffic_hourly(hour);
+CREATE TABLE IF NOT EXISTS user_quota_traffic (user_id TEXT NOT NULL,minute INTEGER NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(user_id,minute)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS user_quota_periods (
+ user_id TEXT NOT NULL, start_at INTEGER NOT NULL, end_at INTEGER, mode TEXT NOT NULL,
+ quota TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','active','ended')),
+ rx INTEGER NOT NULL DEFAULT 0, tx INTEGER NOT NULL DEFAULT 0, exceeded_at INTEGER,
+ PRIMARY KEY(user_id,start_at), CHECK(end_at IS NULL OR end_at>start_at)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX IF NOT EXISTS user_quota_active ON user_quota_periods(user_id) WHERE state='active';
+CREATE TABLE IF NOT EXISTS node_traffic_hourly (
+ node TEXT NOT NULL, source TEXT NOT NULL, subject TEXT NOT NULL, hour TEXT NOT NULL,
+ rx INTEGER NOT NULL, tx INTEGER NOT NULL, PRIMARY KEY(node,source,subject,hour)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS node_traffic_hourly_by_hour ON node_traffic_hourly(hour);
+CREATE TABLE IF NOT EXISTS net_traffic_snapshots (
+ node TEXT NOT NULL, period TEXT NOT NULL, observed_at TEXT NOT NULL,
+ rx INTEGER NOT NULL, tx INTEGER NOT NULL, PRIMARY KEY(node,period)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS net_traffic_snapshots_by_period ON net_traffic_snapshots(period);
 CREATE TABLE IF NOT EXISTS net_latest (node TEXT PRIMARY KEY, source TEXT NOT NULL, stamp TEXT NOT NULL, rx INTEGER NOT NULL, tx INTEGER NOT NULL);`)
 	return s, err
 }

@@ -24,7 +24,7 @@
 {{else}}
 <form class="node-settings" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <label>节点别名<input name="name" value="{{.Name}}" maxlength="120" placeholder="默认用系统主机名"></label><label class="check"><input type="checkbox" name="drained" {{if .Drained}}checked{{end}}>从订阅排空节点</label><div class="action-row"><button name="action" value="node-save">保存节点</button>
-<button name="action" value="node-ticket">重签票据</button><button name="action" value="node-revoke" class="danger" data-confirm="吊销后节点将停止同步。继续吗？">吊销凭证</button></div><div class="action-row"><button name="action" value="node-archive" class="danger" data-confirm="归档会吊销该节点的上报凭证并下架订阅入口。现有客户端仍可连接独立运行的 sing-box。继续吗？">归档节点</button></div></form>{{end}}
+<button name="action" value="node-ticket">重签票据</button><button name="action" value="node-revoke" class="danger" data-confirm="吊销后节点将停止同步。继续吗？">吊销凭证</button><button name="action" value="node-archive" class="danger" data-confirm="归档会吊销该节点的上报凭证并下架订阅入口。现有客户端仍可连接独立运行的 sing-box。继续吗？">归档节点</button></div></form>{{end}}
 </div><div class="card record-card"><h2>协议入口</h2>
 {{if .Archived}}
 <ul class="endpoint-list">{{range .Endpoints}}<li>{{.Tag}} · {{.Protocol}} · {{.Server}}:{{.Port}}</li>{{else}}<li>暂无协议入口。</li>{{end}}</ul>

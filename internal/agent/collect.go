@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -27,6 +28,7 @@ type checkpoint struct {
 	Boot, Invocation, NetworkSource, NetworkInterface string
 	Network                                           counter
 	Users                                             map[string]counter
+	VNStat                                            map[string]counter
 }
 
 var ifacePattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,32}$`)
@@ -62,7 +64,7 @@ func (a *Agent) collect(ctx context.Context) error {
 		boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 		current.Boot = string(boot)
 		current.NetworkInterface = a.Config.Interface
-		netTraffic, netValue, source := a.network(ctx, old, current.Boot)
+		netTraffic, netValue, source := a.network(ctx, old, &current, now)
 		if source != "" {
 			current.Network, current.NetworkSource = netValue, source
 			traffic = append(traffic, netTraffic...)
@@ -80,6 +82,7 @@ func (a *Agent) collect(ctx context.Context) error {
 	if len(traffic) > 0 {
 		b := protocol.Batch{ID: core.UUID(), At: now, Traffic: traffic}
 		ops += core.Put("outbox", now.Format("2006-01-02T15:04:05.000000000Z")+"/"+b.ID, b)
+		ops += localHourlySQL(now, traffic)
 	}
 	return a.DB.Write(ops)
 }
@@ -92,7 +95,10 @@ func (a *Agent) collectUsers(ctx context.Context, old checkpoint, current *check
 		return []protocol.Traffic{{Source: "proxy", Gap: true}}
 	}
 	status.LastStatsAt, status.Stats = now, "已采集"
-	current.Users, current.Invocation, current.LastStatsAt = readings, invocation, now
+	current.Users, current.LastStatsAt = readings, now
+	if invocation != "" {
+		current.Invocation = invocation
+	}
 	names := make([]string, 0, len(readings))
 	for name := range readings {
 		names = append(names, name)
@@ -103,7 +109,8 @@ func (a *Agent) collectUsers(ctx context.Context, old checkpoint, current *check
 	observed := map[string]bool{}
 	for _, name := range names {
 		prev, known := old.Users[name]
-		change, gap := delta(prev, readings[name], !have || !known || invocation != old.Invocation)
+		change, gap := userDelta(prev, readings[name], have && known,
+			invocation != "" && old.Invocation != "" && invocation != old.Invocation)
 		total.RX += change.RX
 		total.TX += change.TX
 		total.Gap = total.Gap || gap
@@ -122,6 +129,58 @@ func (a *Agent) collectUsers(ctx context.Context, old checkpoint, current *check
 		traffic = append(traffic, protocol.Traffic{Source: "user", Subject: id, RX: change.RX, TX: change.TX, Gap: gap})
 	}
 	return append(traffic, total)
+}
+
+func userDelta(old, current counter, known, restarted bool) (counter, bool) {
+	if restarted {
+		return current, true
+	}
+	if !known {
+		return counter{}, true
+	}
+	rx, tx := current.RX, current.TX
+	if rx >= old.RX {
+		rx -= old.RX
+	}
+	if tx >= old.TX {
+		tx -= old.TX
+	}
+	return counter{rx, tx}, current.RX < old.RX || current.TX < old.TX
+}
+
+func localHourlySQL(now time.Time, samples []protocol.Traffic) string {
+	var sql strings.Builder
+	hour := core.Quote(now.Format(core.TrafficHourLayout))
+	for _, sample := range samples {
+		if sample.Source == "vnstat" {
+			fmt.Fprintf(&sql, "INSERT INTO net_traffic_snapshots VALUES('',%s,%s,%d,%d) "+
+				"ON CONFLICT(node,period) DO UPDATE SET observed_at=excluded.observed_at,rx=excluded.rx,tx=excluded.tx;\n",
+				core.Quote(sample.Period), core.Quote(now.Format(time.RFC3339Nano)), sample.RX, sample.TX)
+			continue
+		}
+		if sample.RX == 0 && sample.TX == 0 {
+			continue
+		}
+		fmt.Fprintf(&sql, "INSERT INTO node_traffic_hourly VALUES('',%s,%s,%s,%d,%d) "+
+			"ON CONFLICT(node,source,subject,hour) DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx;\n",
+			core.Quote(sample.Source), core.Quote(sample.Subject), hour, sample.RX, sample.TX)
+	}
+	return sql.String()
+}
+
+func backfillLocalHours(db core.Store) error {
+	const marker = "local-hours-v1"
+	return db.Write(`
+INSERT INTO node_traffic_hourly
+SELECT '',json_extract(j.value,'$.Source'),json_extract(j.value,'$.Subject'),
+       substr(r.key,1,13),sum(json_extract(j.value,'$.RX')),sum(json_extract(j.value,'$.TX'))
+FROM records r,json_each(r.value,'$.Traffic') j
+WHERE r.bucket='outbox' AND json_extract(j.value,'$.Source') IN ('net','proxy','user')
+ AND NOT EXISTS (SELECT 1 FROM records WHERE bucket='local' AND key=` + core.Quote(marker) + `)
+GROUP BY 1,2,3,4
+HAVING sum(json_extract(j.value,'$.RX'))<>0 OR sum(json_extract(j.value,'$.TX'))<>0
+ON CONFLICT(node,source,subject,hour) DO NOTHING;
+INSERT OR IGNORE INTO records VALUES('local',` + core.Quote(marker) + `,'true');`)
 }
 func delta(old, new counter, reset bool) (counter, bool) {
 	if reset || old.RX > new.RX || old.TX > new.TX {
@@ -153,11 +212,29 @@ func (a *Agent) service(ctx context.Context) (string, bool) {
 	return invocation, active
 }
 
-func (a *Agent) network(ctx context.Context, old checkpoint, boot string) ([]protocol.Traffic, counter, string) {
+func (a *Agent) network(ctx context.Context, old checkpoint, current *checkpoint, now time.Time) ([]protocol.Traffic, counter, string) {
 	name := a.Config.Interface
 	if a.Config.VNStat != "" {
-		if traffic, err := vnstat(ctx, a.Config.VNStat, name); err == nil {
-			return traffic, counter{}, "vnstat"
+		binary, err := exec.LookPath(a.Config.VNStat)
+		if err == nil {
+			snapshots, err := vnstat(ctx, binary, name, now)
+			if err != nil {
+				return nil, counter{}, ""
+			}
+			current.VNStat = make(map[string]counter, len(snapshots))
+			changed := snapshots[:0]
+			for _, item := range snapshots {
+				value := counter{item.RX, item.TX}
+				current.VNStat[item.Period] = value
+				previous, ok := old.VNStat[item.Period]
+				if !ok || old.NetworkInterface != name || previous != value {
+					changed = append(changed, item)
+				}
+			}
+			return changed, counter{}, "vnstat"
+		}
+		if !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+			return nil, counter{}, ""
 		}
 	}
 	folder := filepath.Join("/sys/class/net", name, "statistics")
@@ -167,7 +244,7 @@ func (a *Agent) network(ctx context.Context, old checkpoint, boot string) ([]pro
 		return nil, counter{}, ""
 	}
 	value := counter{rx, tx}
-	change, gap := delta(old.Network, value, old.Boot != boot || old.NetworkSource != "linux" || old.NetworkInterface != name)
+	change, gap := delta(old.Network, value, old.Boot != current.Boot || old.NetworkSource != "linux" || old.NetworkInterface != name)
 	return []protocol.Traffic{{Source: "net", Subject: name, RX: change.RX, TX: change.TX, Gap: gap}}, value, "linux"
 }
 
@@ -184,38 +261,66 @@ type vnRecord struct {
 	RX, TX    uint64
 }
 
-func vnstat(ctx context.Context, binary, name string) ([]protocol.Traffic, error) {
+const (
+	vnstatDays  = 32
+	vnstatHours = 96
+)
+
+type vnTraffic struct {
+	Total     counter
+	Day, Hour []vnRecord
+}
+
+func queryVNStat(ctx context.Context, binary, name, mode string, limit int) (vnTraffic, error) {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(c, binary, "--json", "d", "3", "-i", name).Output()
+	b, err := exec.CommandContext(c, binary, "--json", mode, strconv.Itoa(limit), "-i", name).Output()
 	if err != nil {
-		return nil, err
+		return vnTraffic{}, err
 	}
 	var result struct {
 		JSONVersion string
 		Interfaces  []struct {
 			Name    string
-			Traffic struct {
-				Total counter
-				Day   []vnRecord
-			}
+			Traffic vnTraffic
 		}
 	}
 	if err = json.Unmarshal(b, &result); err != nil {
-		return nil, err
+		return vnTraffic{}, err
 	}
 	for _, item := range result.Interfaces {
 		if item.Name != name || result.JSONVersion != "2" {
 			continue
 		}
-		t := item.Traffic
-		out := []protocol.Traffic{{Source: "vnstat", Subject: name, Period: "total", RX: t.Total.RX, TX: t.Total.TX}}
-		for _, day := range t.Day {
-			out = append(out, protocol.Traffic{Source: "vnstat", Subject: name, Period: time.Unix(day.Timestamp, 0).UTC().Format(time.DateOnly), RX: day.RX, TX: day.TX})
-		}
-		return out, nil
+		return item.Traffic, nil
 	}
-	return nil, errors.New("no supported vnStat counters")
+	return vnTraffic{}, errors.New("no supported vnStat counters")
+}
+
+func vnstat(ctx context.Context, binary, name string, now time.Time) ([]protocol.Traffic, error) {
+	days, err := queryVNStat(ctx, binary, name, "d", vnstatDays)
+	if err != nil {
+		return nil, err
+	}
+	hours, err := queryVNStat(ctx, binary, name, "h", vnstatHours)
+	if err != nil {
+		return nil, err
+	}
+	out := []protocol.Traffic{{Source: "vnstat", Subject: name, Period: "total", RX: days.Total.RX, TX: days.Total.TX}}
+	for _, day := range days.Day {
+		at := time.Unix(day.Timestamp, 0).UTC()
+		// A day from a local-time vnStat database cannot represent a UTC calendar day.
+		if day.Timestamp > 0 && at.Equal(at.Truncate(24*time.Hour)) && !at.After(now) {
+			out = append(out, protocol.Traffic{Source: "vnstat", Subject: name, Period: at.Format(time.DateOnly), RX: day.RX, TX: day.TX})
+		}
+	}
+	for _, hour := range hours.Hour {
+		at := time.Unix(hour.Timestamp, 0).UTC()
+		if hour.Timestamp > 0 && !at.After(now) {
+			out = append(out, protocol.Traffic{Source: "vnstat", Subject: name, Period: at.Format(core.TrafficHourLayout), RX: hour.RX, TX: hour.TX})
+		}
+	}
+	return out, nil
 }
 
 func (a *Agent) clash(ctx context.Context) (string, int) {

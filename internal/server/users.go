@@ -36,6 +36,18 @@ func (s *Server) updateUser(m *Model, id string, form url.Values, act string) (s
 	switch act {
 	case "user-save":
 		err = saveUser(*m, &u, form)
+	case "user-traffic-plan":
+		u.TrafficPlan, err = parseTrafficPlan(form)
+	case "user-quota-reset":
+		p := u.Plan()
+		if p.Mode == quotaMonthly {
+			return "", errors.New("月度配额在每月 1 日自动刷新")
+		}
+		if p.Mode == quotaFixed {
+			start := time.Now().UTC().Truncate(time.Minute)
+			p.Start = &start
+		}
+		u.TrafficPlan = &p
 	case "user-toggle":
 		u.Enabled = !u.Enabled
 	case "user-archive":
@@ -108,6 +120,13 @@ func saveUser(m Model, u *User, form url.Values) error {
 	if name == "" || len(name) > 120 {
 		return errors.New("请填写有效的用户名称")
 	}
+	if form.Has("traffic_mode") {
+		plan, err := parseTrafficPlan(form)
+		if err != nil {
+			return err
+		}
+		u.TrafficPlan = plan
+	}
 	nodes := make([]string, 0, len(form["nodes"]))
 	for _, id := range form["nodes"] {
 		if node, exists := m.Nodes[id]; !exists || node.Archived {
@@ -141,6 +160,16 @@ func (s *Server) userPageView(m Model, u User, traffic [2]uint64) userView {
 		n := m.Nodes[id]
 		if n.Archived {
 			continue
+		}
+		if u.QuotaBlocked && !n.Revoked {
+			if n.MonitoringOnly {
+				view.QuotaMonitor++
+			} else {
+				view.QuotaManaged++
+				if n.Applied < n.DesiredRevision || n.Heartbeat.IsZero() {
+					view.QuotaPending++
+				}
+			}
 		}
 		if n.Status.Stats != "" && n.Status.Stats != "未配置" {
 			view.StatsStatus = n.Status.Stats

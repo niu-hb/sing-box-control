@@ -23,19 +23,20 @@ type nodeView struct {
 	RX, TX uint64
 }
 type userView struct {
-	Traffic         []trafficHour
-	SubscriptionURL string
-	StatsAvailable  bool
-	StatsStatus     string
-	EndpointStates  []endpointState
-	Ready           bool
+	Traffic                                  []trafficHour
+	QuotaPeriods                             []quotaPeriod
+	SubscriptionURL                          string
+	StatsAvailable                           bool
+	StatsStatus                              string
+	EndpointStates                           []endpointState
+	Ready                                    bool
+	QuotaPending, QuotaMonitor, QuotaManaged int
 	User
 	RX, TX uint64
 }
 type trafficDay struct {
-	Recorded, Gap bool
-	Day           string
-	RX, TX        uint64
+	Day    string
+	RX, TX uint64
 }
 type pageView struct {
 	RulePreview                                           []policyOutput
@@ -45,7 +46,6 @@ type pageView struct {
 	UserHistory                                           []uint64
 	Week, ProxyWeek                                       []trafficDay
 	NetTotal, ProxyTotal                                  [2]uint64
-	NetGapDays, ProxyGapDays                              int
 	UserCount                                             int
 	ShowArchived                                          bool
 	Selected, SelectedEndpoint, Period                    string
@@ -70,11 +70,8 @@ func (s *Server) totals() (map[string][2]uint64, map[string][2]uint64, error) {
 		Subject, Source string
 		RX, TX          uint64
 	}
-	err := s.db.Query(`
-SELECT subject,source,sum(rx) rx,sum(tx) tx FROM traffic_daily
-WHERE source='net' AND subject NOT IN (SELECT node FROM net_latest WHERE source='vnstat')
-GROUP BY subject,source
-UNION ALL SELECT node,'net',rx,tx FROM net_latest WHERE source='vnstat'
+	err := s.db.Query(netDailySQL+`
+SELECT node subject,'net' source,sum(rx) rx,sum(tx) tx FROM net_days GROUP BY node
 UNION ALL SELECT user_id,'user',sum(rx),sum(tx) FROM user_traffic_daily GROUP BY user_id;`, &rows)
 	if err != nil {
 		return nil, nil, err
@@ -175,8 +172,12 @@ func (s *Server) update(form url.Values, act string) (string, string, error) {
 	switch act {
 	case "node-create", "node-ticket", "node-revoke", "node-save", "node-archive", "node-restore", "endpoint-save", "endpoint-remove":
 		secret, err = s.updateNode(&m, id, form, act)
-	case "user-save", "user-toggle", "user-subscription", "user-rotate", "user-credential", "user-disable-subscription", "user-confirm", "user-import-subscription", "user-archive", "user-restore":
+	case "user-save", "user-traffic-plan", "user-quota-reset", "user-toggle", "user-subscription", "user-rotate", "user-credential", "user-disable-subscription", "user-confirm", "user-import-subscription", "user-archive", "user-restore":
+		before := m.Users[id]
 		secret, err = s.updateUser(&m, id, form, act)
+		if err == nil && (act == "user-traffic-plan" || act == "user-quota-reset") {
+			extra, err = s.quotaEditSQL(before, m.Users[id], time.Now().UTC(), act == "user-quota-reset")
+		}
 	case "users-revert":
 		err = s.revertUsers(&m, form.Get("revision"))
 	case "rules-draft", "rules-publish", "rules-revert", "rules-default":
@@ -192,6 +193,15 @@ func (s *Server) update(form url.Values, act string) (string, string, error) {
 	}
 	if err = s.db.Write(modelSQL(m) + extra); err != nil {
 		return "", "", errors.New("保存失败")
+	}
+	if act == "user-save" || act == "user-traffic-plan" || act == "user-quota-reset" || act == "user-restore" {
+		now := time.Now().UTC()
+		if err := s.refreshQuotaPeriods(m, now); err != nil {
+			return "", "", errors.New("已保存，流量周期将在后台重试更新")
+		}
+		if err := s.reconcileQuotaBlocks(&m, now); err != nil {
+			return "", "", errors.New("已保存，流量限制将在后台重试更新")
+		}
 	}
 	return "操作已保存", secret, nil
 }

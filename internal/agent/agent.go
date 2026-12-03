@@ -43,6 +43,10 @@ func New(c core.AgentConfig, db core.Store) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := backfillLocalHours(db); err != nil {
+		cl.CloseIdleConnections()
+		return nil, err
+	}
 	return &Agent{Config: c, DB: db, client: cl}, nil
 }
 
@@ -132,7 +136,17 @@ func (a *Agent) Run(ctx context.Context) error {
 }
 
 func (a *Agent) collectLoop(ctx context.Context) {
+	var nextCleanup time.Time
 	for ctx.Err() == nil {
+		now := time.Now().UTC()
+		if !now.Before(nextCleanup) {
+			before := now.AddDate(0, 0, -core.TrafficHistoryDays).Format(core.TrafficHourLayout)
+			if err := a.DB.Write("DELETE FROM node_traffic_hourly WHERE hour<" + core.Quote(before) +
+				"; DELETE FROM net_traffic_snapshots WHERE period<" + core.Quote(before[:len(time.DateOnly)]) + ";"); err != nil {
+				log.Printf("hourly traffic retention: %v", err)
+			}
+			nextCleanup = now.AddDate(0, 0, 1)
+		}
 		if err := a.collect(ctx); err != nil {
 			log.Printf("collection: %v", err)
 		}

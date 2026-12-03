@@ -1,7 +1,6 @@
 {{define "overview"}}
 <section id="overview">
-<div class="section-head"><h1>概览</h1><span class="pill">{{.Transport.Mode}}</span></div>
-<p class="overview-note subtext">流量累计近 30 天 · UTC</p>
+<p class="overview-note subtext">当月流量 · UTC</p>
 <div class="metrics overview-metrics">
 <article><p>节点数量</p><strong>{{len .Nodes}} <small>在线 {{.Online}}</small></strong><div class="metric-line"></div></article>
 <article><p>网卡接收</p><strong>{{bytes (index .NetTotal 0)}}</strong><div class="metric-line down"></div></article>
@@ -10,7 +9,6 @@
 <article><p>代理接收</p><strong>{{bytes (index .ProxyTotal 0)}}</strong><div class="metric-line down"></div></article>
 <article><p>代理发送</p><strong>{{bytes (index .ProxyTotal 1)}}</strong><div class="metric-line up"></div></article>
 </div>
-{{if or .NetGapDays .ProxyGapDays}}<p class="subtext overview-coverage">近 30 天有数据缺口{{if .NetGapDays}} · 网卡 {{.NetGapDays}} 天{{end}}{{if .ProxyGapDays}} · 代理 {{.ProxyGapDays}} 天{{end}}。累计值仅包含已采集数据。</p>{{end}}
 {{if .PendingNodes}}<p class="notice">{{.PendingNodes}} 个节点尚未应用最新用户配置。可前往节点详情查看应用状态。</p>{{end}}
 <div class="trend-grid">
 <div class="card trend-card"><h2>网卡流量</h2><p class="subtext">近 7 天 · UTC</p>{{template "traffic-series" .Week}}</div>
@@ -20,11 +18,9 @@
 {{end}}
 
 {{define "traffic-series"}}
-<div class="series-legend"><span class="receive">● 接收</span><span class="transmit">◆ 发送</span><span class="coverage-mark">! 采集缺口</span></div>
+<div class="series-legend"><span class="receive">● 接收</span><span class="transmit">◆ 发送</span></div>
 <canvas class="trend-canvas" data-traffic-chart aria-hidden="true"></canvas>
-<details class="series-data"><summary>查看每日数据</summary>
-<div class="scroll"><table><thead><tr><th>日期</th><th>接收</th><th>发送</th><th>采集状态</th></tr></thead><tbody>
-{{range .}}<tr data-day="{{.Day}}" data-rx="{{.RX}}" data-tx="{{.TX}}" data-recorded="{{.Recorded}}" data-gap="{{.Gap}}"><th>{{.Day}}</th>{{if .Recorded}}<td>{{bytes .RX}}</td><td>{{bytes .TX}}</td>{{else}}<td>—</td><td>—</td>{{end}}<td>{{if not .Recorded}}无记录{{else if .Gap}}有缺口{{else}}已采集{{end}}</td></tr>{{end}}
+<div class="scroll series-data"><table><thead><tr><th>日期</th><th>接收</th><th>发送</th></tr></thead><tbody>
+{{range .}}<tr data-day="{{.Day}}" data-rx="{{.RX}}" data-tx="{{.TX}}"><th>{{.Day}}</th><td>{{bytes .RX}}</td><td>{{bytes .TX}}</td></tr>{{end}}
 </tbody></table></div>
-</details>
 {{end}}

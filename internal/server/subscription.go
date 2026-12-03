@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/pem"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -85,13 +84,13 @@ func (s *Server) writeSubscription(w http.ResponseWriter, r *http.Request, m Mod
 		http.Error(w, "subscription unavailable", 503)
 		return
 	}
-	if header, err := s.subscriptionUsage(u.ID, time.Now().UTC()); err != nil {
+	usage, err := s.subscriptionUsage(u, time.Now().UTC())
+	if err != nil {
 		log.Printf("subscription usage unavailable: %v", err)
 		http.Error(w, "subscription unavailable", 503)
 		return
-	} else if header != "" {
-		w.Header().Set("Subscription-Userinfo", header)
 	}
+	usage.writeHeaders(w.Header())
 	w.Header().Set("Content-Type", media)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	if r.Method == http.MethodGet {
@@ -151,25 +150,4 @@ func credentialReady(n Node, e subscription.Endpoint, u User) bool {
 		return false
 	}
 	return n.AppliedInbounds[e.Tag] == e.Protocol
-}
-
-func (s *Server) subscriptionUsage(userID string, now time.Time) (string, error) {
-	quota := s.config.SubscriptionQuotaBytes
-	if quota == 0 {
-		return "", nil
-	}
-	var rows []struct {
-		RX, TX uint64
-		Count  int
-	}
-	start := now.Format("2006-01") + "-01"
-	query := "SELECT COALESCE(sum(rx),0) rx,COALESCE(sum(tx),0) tx,count(*) count FROM user_traffic_daily WHERE user_id=" + core.Quote(userID) + " AND day>=" + core.Quote(start) + ";"
-	if err := s.db.Query(query, &rows); err != nil {
-		return "", err
-	}
-	if len(rows) == 0 || rows[0].Count == 0 {
-		return "", nil
-	}
-	end := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC)
-	return fmt.Sprintf("upload=%d; download=%d; total=%d; expire=%d", rows[0].TX, rows[0].RX, quota, end.Unix()), nil
 }
