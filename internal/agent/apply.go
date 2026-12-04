@@ -59,7 +59,7 @@ func (a *Agent) apply(ctx context.Context, want protocol.Desired, current Applie
 	}
 	if a.Config.StatsAddress != "" {
 		if sampleErr := a.collect(ctx); sampleErr != nil {
-			log.Print("pre-reload sampling failed")
+			log.Printf("pre-reload sampling: %v", sampleErr)
 		}
 	}
 	currentBytes, err := os.ReadFile(path)
@@ -78,7 +78,15 @@ func (a *Agent) apply(ctx context.Context, want protocol.Desired, current Applie
 		}
 		return errors.New("应用失败，已恢复上一份配置")
 	}
-	return a.DB.Write(core.Drop("local", "pending") + core.Put("local", "applied", Applied{Revision: want.Revision, Message: "已生效", Owned: owned, Target: target, Inbounds: protocols}))
+	if err := a.DB.Write(core.Drop("local", "pending") + core.Put("local", "applied", Applied{Revision: want.Revision, Message: "已生效", Owned: owned, Target: target, Inbounds: protocols})); err != nil {
+		return err
+	}
+	if a.Config.StatsAddress != "" {
+		if sampleErr := a.collect(ctx); sampleErr != nil {
+			log.Printf("post-reload sampling: %v", sampleErr)
+		}
+	}
+	return nil
 }
 func (a *Agent) checkCandidate(ctx context.Context, path string, next []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".control-check-*.tmp")

@@ -11,16 +11,17 @@
 </div>
 {{if .PendingNodes}}<p class="notice">{{.PendingNodes}} 个节点尚未应用最新用户配置。可前往节点详情查看应用状态。</p>{{end}}
 <div class="trend-grid">
-<div class="card trend-card"><h2>网卡流量</h2><p class="subtext">近 7 天 · UTC</p>{{template "traffic-series" .Week}}</div>
-<div class="card trend-card"><h2>sing-box 代理流量</h2><p class="subtext">近 7 天 · UTC</p>{{template "traffic-series" .ProxyWeek}}</div>
+<div class="card trend-card"><div class="trend-heading"><h2>网卡流量</h2><p class="subtext">近 7 天 · UTC</p></div>{{template "traffic-series" .Week}}</div>
+<div class="card trend-card"><div class="trend-heading"><h2>sing-box 代理流量</h2><p class="subtext">近 7 天 · UTC</p></div>{{template "traffic-series" .ProxyWeek}}</div>
+</div>
+<div class="card" id="pending"><h2>待处理</h2>
+<ul>{{range .Nodes}}{{if .Removing}}<li><a href="{{$.Base}}nodes?selected={{.ID}}">{{.DisplayName}} · 等待移除回执</a></li>{{end}}{{end}}</ul>
+{{template "rejected-batches" .}}
 </div>
 </section>
 {{end}}
 
 {{define "traffic-series"}}
 <div class="series-legend"><span class="receive">● 接收</span><span class="transmit">◆ 发送</span></div>
-<canvas class="trend-canvas" data-traffic-chart aria-hidden="true"></canvas>
-<div class="scroll series-data"><table><thead><tr><th>日期</th><th>接收</th><th>发送</th></tr></thead><tbody>
-{{range .}}<tr data-day="{{.Day}}" data-rx="{{.RX}}" data-tx="{{.TX}}"><th>{{.Day}}</th><td>{{bytes .RX}}</td><td>{{bytes .TX}}</td></tr>{{end}}
-</tbody></table></div>
+<canvas class="trend-canvas" data-traffic-chart="{{range .}}{{.Day}},{{.RX}},{{.TX}};{{end}}" role="img" aria-label="最近 7 天接收与发送流量折线图"></canvas>
 {{end}}

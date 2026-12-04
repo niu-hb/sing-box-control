@@ -29,8 +29,15 @@ jobs:
           if grep -q $'\r' install.sh; then exit 1; fi
           bash -n install.sh
           bash -n scripts/package-sing-box-stats.sh
+          bash -n scripts/package-sbc-core.sh
           python3 -c "import ast, pathlib; ast.parse(pathlib.Path('deploy/apply-sing-box-users.py').read_text())"
           node --check internal/server/web/panel.js
+      - uses: actions/checkout@v6
+        with:
+          repository: SagerNet/sing-box
+          ref: 36c518d82febfc36a2ce65ab5557ab14948e9afa
+          path: .sing-box-upstream
+          persist-credentials: false
       - name: Build Linux releases
         env:
           BUILD_REF: ${{ github.ref_name }}
@@ -43,37 +50,25 @@ jobs:
             version="$BUILD_REF"
           fi
           mkdir -p dist
+          bash scripts/package-sbc-core.sh .sing-box-upstream "$RUNNER_TEMP/sbc-core" "$version"
           for arch in amd64 arm64; do
             work="$(mktemp -d)"
-            for binary in control-server node-agent; do
-              CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w -X sing-box-control/internal/core.Version=$version" -o "$work/$binary" "./cmd/$binary"
-            done
-            install -m 644 deploy/*.service config/compatibility.json "$work"
+            export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
+            ldflags="-s -w -X sing-box-control/internal/core.Version=$version"
+            go build -trimpath -ldflags="$ldflags" -o "$work/sbc-control" ./cmd/control-server
+            go build -trimpath -ldflags="$ldflags" -o "$work/sbc-agent" ./cmd/node-agent
+            install -m 644 deploy/*.service deploy/50-sing-box-control.rules config/compatibility.json "$work"
             install -m 755 install.sh deploy/apply-sing-box-users.py "$work"
-            tar -C "$work" -czf "dist/sing-box-control-linux-$arch.tar.gz" control-server node-agent sing-box-control-server.service sing-box-control-agent.service install.sh compatibility.json apply-sing-box-users.py
+            install -m 0755 "$RUNNER_TEMP/sbc-core/$arch/sbc-core" "$work"
+            install -m 0644 "$RUNNER_TEMP/sbc-core/$arch/sbc-core-LICENSE" "$work"
+            tar -C "$work" -czf "dist/sing-box-control-linux-$arch.tar.gz" sbc-control sbc-agent sbc-core \
+              sbc-control.service sbc-agent.service sbc-core.service \
+              50-sing-box-control.rules sbc-core-LICENSE install.sh compatibility.json apply-sing-box-users.py
             rm -rf "$work"
           done
           cp install.sh dist/
-      - name: Read Stats package version
-        id: stats
-        run: |
-          set -euo pipefail
-          echo "ref=v$(jq -er '.sing_box.stats_package.upstream_version' config/compatibility.json)" >> "$GITHUB_OUTPUT"
-          echo "go=$(jq -er '.sing_box.stats_package.go_version' config/compatibility.json)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
-        with:
-          repository: SagerNet/sing-box
-          ref: ${{ steps.stats.outputs.ref }}
-          path: .sing-box-upstream
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ steps.stats.outputs.go }}
-          cache: false
-      - name: Package Stats-enabled sing-box
-        run: |
-          bash scripts/package-sing-box-stats.sh .sing-box-upstream dist
-          (cd dist && sha256sum sing-box-control-linux-*.tar.gz sing-box-stats_*.deb install.sh > SHA256SUMS)
+          git archive --format=tar.gz --prefix=sing-box-control/ "$GITHUB_SHA" > dist/sbc-core-build-source.tar.gz
+          (cd dist && sha256sum sing-box-control-linux-*.tar.gz sbc-core-build-source.tar.gz install.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: linux-release

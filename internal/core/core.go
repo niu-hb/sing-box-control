@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-var Version = "dev"
+var Version = "v0.5.0"
 
 func Token() string {
 	return base64.RawURLEncoding.EncodeToString(random(32))

@@ -13,16 +13,17 @@ import (
 
 type Administrator struct{ Username, Hash string }
 type Node struct {
-	Archived                                     bool `json:",omitempty"`
-	ReportIP                                     string
-	ID, Name, TokenHash, PendingHash, TicketHash string
-	TicketUntil, Heartbeat                       time.Time
-	Revoked, Drained, MonitoringOnly             bool
-	Applied, DesiredRevision                     uint64
-	AppliedInbounds                              map[string]string
-	Interval                                     int
-	Status                                       protocol.Status
-	Endpoints                                    []subscription.Endpoint
+	Archived                                          bool `json:",omitempty"`
+	ReportIP                                          string
+	ID, Name, TokenHash, PendingHash, TicketHash      string
+	TicketUntil, Heartbeat                            time.Time
+	Revoked, Drained, MonitoringOnly                  bool
+	CoreRunning, CoreStopped, StopRequested, Removing bool
+	Applied, DesiredRevision                          uint64
+	AppliedInbounds                                   map[string]string
+	Interval                                          int
+	Status                                            protocol.Status
+	Endpoints                                         []subscription.Endpoint
 }
 
 func (n Node) DisplayName() string {
@@ -48,14 +49,20 @@ type User struct {
 	TrafficPlan                *trafficPlan `json:",omitempty"`
 	QuotaBlocked               bool         `json:",omitempty"`
 	QuotaBlockReason           string       `json:",omitempty"`
+	ActiveCycle                int64        `json:",omitempty"`
 }
+
+func (u User) proxyAllowed() bool {
+	return !u.Archived && u.Enabled && !u.QuotaBlocked && u.ActiveCycle != 0
+}
+
 type Rules struct {
 	Revision  uint64
 	Published json.RawMessage
 	Draft     json.RawMessage
 }
 
-const modelVersion = 2
+const modelVersion = 3
 
 type Model struct {
 	Version       int
@@ -104,9 +111,13 @@ func assigned(u User, nodeID string) bool {
 }
 
 func (s *Server) desired(m Model, nodeID string) (*protocol.Desired, error) {
+	node := m.Nodes[nodeID]
 	users := make([]protocol.User, 0)
+	if node.StopRequested {
+		return &protocol.Desired{CoreAuthorization: protocol.CoreAuthorization{Revision: node.DesiredRevision, Users: users, Digest: protocol.UserDigest(users)}, Stopped: true}, nil
+	}
 	for _, u := range m.Users {
-		if u.Archived || !u.Enabled || u.QuotaBlocked || !assigned(u, nodeID) {
+		if !u.proxyAllowed() || !assigned(u, nodeID) {
 			continue
 		}
 		credentials, err := s.desiredCredentials(u)
@@ -116,7 +127,12 @@ func (s *Server) desired(m Model, nodeID string) (*protocol.Desired, error) {
 		users = append(users, protocol.User{ID: u.ID, Credentials: credentials})
 	}
 	sort.Slice(users, func(i, j int) bool { return users[i].ID < users[j].ID })
-	return &protocol.Desired{Revision: m.Nodes[nodeID].DesiredRevision, Users: users, Digest: protocol.UserDigest(users)}, nil
+	return &protocol.Desired{CoreAuthorization: protocol.CoreAuthorization{Revision: node.DesiredRevision, Users: users, Digest: protocol.UserDigest(users)}}, nil
+}
+
+func (s *Server) nodeOnline(n Node, now time.Time) bool {
+	return !n.Archived && !n.Revoked && !n.StopRequested && n.CoreRunning && n.Applied > 0 && n.Interval > 0 &&
+		now.Sub(n.Heartbeat) < core.Seconds(s.config.HeartbeatMisses*n.Interval)
 }
 
 func Initialize(db core.Store, username, password string, reset bool) error {

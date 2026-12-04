@@ -1,0 +1,66 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+
+	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/internal/sbccore"
+	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing/common/bufio"
+	N "github.com/sagernet/sing/common/network"
+)
+
+func prepareSBC(ctx context.Context, options option.Options) (context.Context, *sbccore.Runtime, error) {
+	if len(options.Inbounds) == 0 || len(options.Inbounds) > 32 {
+		return ctx, nil, errors.New("sbc-core requires between 1 and 32 managed inbounds")
+	}
+	tags := make(map[string]bool, len(options.Inbounds))
+	for _, in := range options.Inbounds {
+		if in.Tag == "" || tags[in.Tag] {
+			return ctx, nil, errors.New("sbc-core requires unique explicit inbound tags")
+		}
+		tags[in.Tag] = true
+		switch in.Type {
+		case "vless", "hysteria2", "anytls":
+		default:
+			return ctx, nil, errors.New("sbc-core only accepts VLESS, Hysteria2 and AnyTLS inbounds")
+		}
+	}
+	ctx, runtime := sbccore.New(ctx, C.Version)
+	return ctx, runtime, nil
+}
+
+func serveSBC(ctx context.Context, runtime *sbccore.Runtime) error {
+	path := os.Getenv("SBC_CORE_SOCKET")
+	if path == "" {
+		path = sbccore.SocketPath
+	}
+	return runtime.Serve(ctx, path)
+}
+
+type sbcTrafficTracker struct{}
+
+func (sbcTrafficTracker) RoutedConnection(ctx context.Context, conn net.Conn, _ adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) net.Conn {
+	_, c := sbccore.User(ctx)
+	if c == nil {
+		return conn
+	}
+	return bufio.NewCounterConn(conn, []N.CountFunc{c.AddTX}, []N.CountFunc{c.AddRX})
+}
+
+func (sbcTrafficTracker) RoutedPacketConnection(ctx context.Context, conn N.PacketConn, _ adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) N.PacketConn {
+	_, c := sbccore.User(ctx)
+	if c == nil {
+		return conn
+	}
+	return bufio.NewCounterPacketConn(conn, []N.CountFunc{c.AddTX}, []N.CountFunc{c.AddRX})
+}
+
+func (sbcTrafficTracker) RoutedFlow(context.Context, adapter.InboundContext, adapter.Rule, adapter.Outbound) tun.FlowTracker {
+	return nil
+}

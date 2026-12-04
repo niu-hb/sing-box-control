@@ -2,24 +2,56 @@
 <section id="help">
 <div class="section-head"><h1>帮助</h1></div>
 <div class="help-grid">
-<article class="card tools"><h2><a href="{{.Base}}overview">概览</a></h2>
-<p>节点和用户数量以未归档的记录为准，在线数量依据最近心跳计算。无记录的日期在图中留空，采集已知缺口会标记。</p>
-<p>网卡和代理总量按 UTC 累计最近 30 个自然日，包含今天。下方折线图显示最近 7 天。代理流量来自 sing-box Stats API，统计覆盖范围取决于实际采集和数据留存。</p></article>
-<article class="card tools"><h2><a href="{{.Base}}nodes">节点</a></h2>
-<p>先创建节点并签发一次性票据，再在对应机器上执行 <code>sudo sbc-node enroll</code>。可修改节点别名、重签票据、吊销凭证或归档节点。恢复节点后须重新注册。</p>
-<p>托管节点会应用用户变更并上报版本。监控节点由本机维护用户。协议入口参数用于生成订阅，实际入站监听由节点上的 sing-box 配置管理。排空节点会从后续订阅中移除其入口，已有客户端配置仍可连接。</p></article>
-<article class="card tools"><h2><a href="{{.Base}}users">用户</a></h2>
-<p>可以分配节点、启停用户、生成或重签订阅链接。重签订阅会让旧链接失效。轮换凭据会使旧订阅立即失效。托管节点应用新凭据或监控节点手动更换后，旧接入凭据才会失效。</p>
-<p>订阅支持复制和二维码。只保存摘要的旧令牌可以用原地址导入。用户流量可切换近 24 小时和近 30 天。归档会保留历史流量，恢复的用户须重新启用。</p></article>
-<article class="card tools"><h2><a href="{{.Base}}rules">订阅规则</a></h2>
-<p>在左侧编辑并保存草稿，在右侧查看预览和历史版本。发布后，客户端在下次获取订阅时收到新规则。可以恢复内置规则或发布历史版本。</p></article>
-<article class="card tools"><h2><a href="{{.Base}}transport">访问与证书</a></h2>
-<p>监听地址是控制服务在本机绑定的地址和端口，对外地址用于生成公开链接。使用 NAT 或反向代理时，需要核对两者的映射和证书域名。</p>
-<p>先预检再应用，也可撤销待应用设置。启用 HTTPS 后，同端口的明文 HTTP 请求会跳转到 HTTPS。修改管理端路径后，请从新地址登录。修改订阅前缀后，客户端需要更新地址，令牌可以沿用。下载入口只提供公开证书。</p></article>
-<article class="card tools"><h2><a href="{{.Base}}audit">审计</a></h2>
-<p>查看最近的节点注册、用户调整、凭据轮换、规则发布和访问设置变更。</p></article>
-<article class="card tools"><h2>登录与恢复</h2>
-<p>使用安装时创建的管理员账号登录。可在管理服务器执行 <code>sudo sbc-control admin reset-password</code> 重置密码。忘记入口可运行 <code>sbc-control status</code> 查询。</p></article>
+<article class="card tools">
+<h2>管理端访问与反向代理</h2>
+<p>首次启动读取 <code>/etc/sing-box-control/server.json</code> 中的 <code>transport</code>，此后由状态目录的 <code>transport.json</code> 保存生效配置。访问和证书设置在服务器侧维护。</p>
+<dl>
+<div><dt><code>listen</code> 与 <code>public_url</code></dt><dd>前者是管理端实际监听地址，后者用于生成订阅及规则集链接。由反向代理终止 HTTPS 时，可让管理端用 HTTP 监听回环地址，对外地址填写客户端实际访问的 HTTPS 地址。</dd></div>
+<div><dt><code>trusted_proxies</code></dt><dd>填写代理连接管理端时使用的 IP 网段。由代理覆盖 <code>X-Forwarded-Proto</code>，让管理端识别外部 HTTPS。</dd></div>
+<div><dt><code>mode</code> 与 <code>certificate_roots</code></dt><dd>管理端直接使用证书文件提供 HTTPS 时，选择 <code>files</code>，并将证书和私钥所在目录列入 <code>certificate_roots</code>。通过页面下载的文件是公开证书。</dd></div>
+<div><dt><code>panel_path</code> 与 <code>subscription_path</code></dt><dd>控制面板和订阅的前缀。反代还需转发 <code>/api/v1/agent/</code>、<code>/rulesets/</code> 及 <code>/assets/error.css</code>。修改订阅前缀后更新客户端地址，原令牌可继续使用。</dd></div>
+</dl>
+</article>
+<article class="card tools">
+<h2><a href="{{.Base}}nodes">注册节点与应用用户配置</a></h2>
+<p>先在节点页签发一次性注册票据，再在节点上执行 <code>sudo sbc-agent enroll</code> 并从标准输入提供票据。节点端配置文件为 <code>/etc/sing-box-control/agent.json</code>，修改后重启 Agent 服务。</p>
+<dl>
+<div><dt><code>manager_url</code> 与 <code>ca_file</code></dt><dd>前者填写 Agent 可访问的管理端对外地址。使用系统信任的 HTTPS 证书时，<code>ca_file</code> 可留空。</dd></div>
+<div><dt><code>core_socket</code></dt><dd>Agent 通过这个本机 Socket 与独立的 sbc-core 通信。协议监听和 TLS 在节点配置中维护，面板协议入口用于发布订阅。</dd></div>
+<div><dt>节点启动和关机</dt><dd>只操作 sbc-core，Agent 保持运行。连续一小时上报失败会关机，补报完成后按 Control 的最新目标恢复。节点下线或关机时从订阅自动剔除。</dd></div>
+</dl>
+</article>
+<article class="card tools">
+<h2><a href="{{.Base}}overview">流量采集与统计</a></h2>
+<p>概览显示 UTC 当月累计和最近 7 天趋势，无数据日期按 0 展示。用户页可进入单独的流量明细，查看最近 24 小时或 30 天。</p>
+<dl>
+<div><dt><code>interface</code> 与 <code>vnstat</code></dt><dd>指定要统计的网卡及 vnStat 命令。管理端按节点保存 vnStat 快照再合计。未使用 vnStat 时，Agent 从 Linux 网卡计数器计算增量。</dd></div>
+<div><dt>用户流量</dt><dd>sbc-core 按用户累计字节数，Agent 上报采样增量，Control 按采样结束时间归属周期。异常批次可从概览的「待处理」进入查看。</dd></div>
+<div><dt><code>singbox_sample_interval</code> 与 <code>report_interval</code></dt><dd>分别设置采样和上报间隔，默认 10 秒和 30 秒。断线期间已采集的数据会在恢复后补报。</dd></div>
+</dl>
+</article>
+<article class="card tools">
+<h2><a href="{{.Base}}users">用户、配额与订阅</a></h2>
+<dl>
+<div><dt>修改现有周期</dt><dd>保留开始时间和已用量。可延长到期时间，或调整总量。手动设定新的到期时间后，周期按固定期限执行。</dd></div>
+<div><dt>开启新周期</dt><dd>保留旧周期记录，新周期从零计量。总量支持 M/G，留空沿用 <code>subscription_quota_bytes</code>，填 0 表示不限量。</dd></div>
+<div><dt>代理接入</dt><dd>用户需要有效周期。达到限额或到期且未续期时，由 Control 下发停用。月度周期在每月 1 日 UTC 0 点刷新，固定期限可选择自动续期，永久周期没有到期时间。自动续期且接入权限未变时，已有连接继续使用。</dd></div>
+<div><dt>订阅与接入凭据</dt><dd>手动停用及配额限制期间，已有订阅仍可查看。重签订阅使旧链接失效，归档会撤销接入和订阅。</dd></div>
+</dl>
+</article>
+<article class="card tools">
+<h2><a href="{{.Base}}rules">编辑与发布订阅规则</a></h2>
+<p>在左栏编辑 JSON 草稿，使用顶部「校验并保存草稿」生成右栏预览。可切换 sing-box JSON、Mihomo / Clash YAML 或 Base64，预览使用示例凭据。</p>
+<p>「发布已保存草稿」会发布最近一次成功保存的内容。客户端下次刷新订阅时获取新规则。恢复历史版本或内置默认也会产生新的发布版本。</p>
+</article>
+<article class="card tools">
+<h2><a href="{{.Base}}audit">登录、排查与恢复</a></h2>
+<dl>
+<div><dt><code>session_minutes</code></dt><dd>管理员会话有效期，默认 480 分钟。忘记密码时，在管理服务器执行 <code>sudo sbc-control admin reset-password</code>。</dd></div>
+<div><dt>检查服务和状态</dt><dd>运行 <code>sbc-control status</code> 查看管理端入口和运行状态，运行 <code>sbc-agent status</code> 查看节点最近同步和采集状态。审计页可查看节点、用户、规则和访问设置的操作记录。</dd></div>
+<div><dt>恢复访问设置</dt><dd>使用 <code>sudo sbc-control transport rollback --restart</code> 回到上一版访问配置。外部反向代理的配置需在代理服务器上单独恢复。</dd></div>
+</dl>
+</article>
 </div>
 </section>
 {{end}}

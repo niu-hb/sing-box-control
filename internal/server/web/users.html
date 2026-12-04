@@ -6,11 +6,11 @@
 <label>用户名称<input name="name" required maxlength="60"></label><fieldset><legend>分配节点</legend><div class="checks">{{range .Nodes}}<label class="check"><input type="checkbox" name="nodes" value="{{.ID}}">{{.DisplayName}}</label>{{else}}<span>暂无节点</span>{{end}}</div></fieldset><button class="primary" name="action" value="user-save">添加用户</button></form></details>
 {{if .UserHistory}}<details><summary>恢复历史用户分配</summary><form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>历史用户配置<select name="revision" required><option value="">选择版本</option>{{range .UserHistory}}<option value="{{.}}">版本 {{.}}</option>{{end}}</select></label><button name="action" value="users-revert" data-confirm="会用历史启用状态和节点分配生成新版本，并继续沿用当前凭据。继续吗？">恢复</button></form></details>{{end}}
 </div>{{end}}<div class="scroll"><table><thead><tr><th>用户</th><th>状态</th><th>订阅</th><th>流量</th></tr></thead><tbody>
-{{range .Users}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}&amp;period={{$.Period}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.Name}}</a></th><td>{{if .Archived}}已归档{{else if not .Enabled}}管理员停用{{else if .QuotaBlocked}}{{.QuotaBlockLabel}}{{else}}启用{{end}}</td><td>{{if and .Enabled .SubscriptionHash}}启用{{else if .SubscriptionHash}}随用户停用{{else}}未签发或已停用{{end}}</td><td>{{if .StatsAvailable}}{{bytes .RX}} ↓ · {{bytes .TX}} ↑{{else}}{{if or .RX .TX}}{{bytes .RX}} ↓ · {{bytes .TX}} ↑ · {{end}}{{.StatsStatus}}{{end}}</td></tr>
+{{range .Users}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.Name}}</a></th><td>{{if .Archived}}已归档{{else if not .Enabled}}管理员停用{{else if .QuotaBlocked}}{{.QuotaBlockLabel}}{{else}}启用{{end}}</td><td>{{if .SubscriptionHash}}启用{{else}}未签发或已停用{{end}}</td><td>{{if or .StatsAvailable .RX .TX}}{{bytes .RX}} ↓ · {{bytes .TX}} ↑{{end}}{{if .StatsStatus}}<small class="user-stats-note">{{.StatsStatus}}</small>{{end}}</td></tr>
 {{else}}<tr><td colspan="4" class="empty">{{if $.ShowArchived}}暂无已归档用户。{{else}}还没有用户。{{end}}</td></tr>{{end}}</tbody></table></div></div>
 {{range .Users}}{{if eq .ID $.Selected}}{{$user := .}}
 <div class="record-layout user-settings-layout"><div class="card record-card user-access-card">
-<h2>{{.Name}} · 接入设置</h2>
+<div class="user-access-heading"><h2>{{.Name}} · 接入设置</h2><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}&amp;period=24h">流量明细</a></div>
 {{if .Archived}}
 <p class="subtext">历史流量已保留。恢复后账号仍为停用状态。</p>
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
@@ -21,7 +21,7 @@
 <fieldset><legend>分配节点</legend><div class="checks">{{range $.Nodes}}{{$node := .}}<label class="check"><input type="checkbox" name="nodes" value="{{.ID}}" {{range $user.Nodes}}{{if eq . $node.ID}}checked{{end}}{{end}}>{{.DisplayName}}</label>{{end}}</div></fieldset>
 <button name="action" value="user-save">更新分配</button></form>
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
-<button name="action" value="user-toggle" data-confirm="托管节点同步后应用变更；监控节点需要在本机调整 sing-box。继续吗？">{{if .Enabled}}停用{{else}}启用{{end}}</button>
+<button name="action" value="user-toggle" data-confirm="在线节点收到变更后立即应用，停用后订阅仍可查看。继续吗？">{{if .Enabled}}停用{{else}}启用{{end}}</button>
 <button name="action" value="user-subscription" {{if not .Ready}}disabled{{end}}>{{if .SubscriptionHash}}重签订阅{{else}}生成订阅{{end}}</button>
 {{if .SubscriptionHash}}<button name="action" value="user-disable-subscription" data-confirm="旧链接会立即失效。继续吗？">停用订阅</button>{{end}}
 <button name="action" value="user-rotate" class="danger" data-confirm="旧订阅立即失效。确认新凭据在节点应用后，再生成链接。继续吗？">轮换凭据</button>
@@ -33,7 +33,7 @@
 <button type="button" data-copy-subscription>复制</button><button type="button" data-show-subscription-qr aria-expanded="false">二维码</button></div><span role="status" data-copy-result></span>
 <img data-subscription-qr="{{$.Base}}subscription-qr/{{.ID}}" width="256" height="256" alt="订阅二维码" hidden>
 </div>
-{{else if and .Enabled .SubscriptionHash}}<form class="inline" method="post" action="{{$.Base}}action">
+{{else if .SubscriptionHash}}<form class="inline" method="post" action="{{$.Base}}action">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <label>已有订阅地址<input name="subscription" required maxlength="2048"></label><button name="action" value="user-import-subscription">保存现有链接以供复制</button></form>{{end}}
 <div class="endpoint-list">
@@ -45,6 +45,16 @@
 </div>{{end}}</div>
 {{if not .Archived}}<div class="card record-card">
 <h2>流量配额</h2>
+{{if .QuotaPeriods}}{{with index .QuotaPeriods 0}}
+<dl class="user-quota-summary">
+<div><dt>已用 / 总量</dt><dd><strong>{{bytes .Used}}</strong> / {{.QuotaLabel}}</dd></div>
+<div><dt>到期时间（UTC）</dt><dd>{{.EndLabel}} <small>{{.StateLabel}}</small></dd></div>
+</dl>
+{{end}}{{end}}
+<div class="user-stats-status">
+{{if .StatsNodeCount}}<p>节点采集正常 {{.StatsReady}} / {{.StatsNodeCount}}</p>{{else}}<p>暂无统计节点</p>{{end}}
+{{if .StatsIssues}}<ul>{{range .StatsIssues}}<li>{{.Node}} · {{.State}}</li>{{end}}</ul>{{end}}
+</div>
 {{if .QuotaBlocked}}<p class="notice">{{.QuotaBlockLabel}}{{if .QuotaPending}} · {{.QuotaPending}} 个托管节点待应用{{else if .QuotaManaged}} · 托管节点已同步{{end}}{{if .QuotaMonitor}} · {{.QuotaMonitor}} 个只监控节点需手动处理{{end}}</p>{{end}}
 <form class="user-quota-form" method="post" action="{{$.Base}}action" data-traffic-plan>
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
@@ -70,7 +80,7 @@
 <p class="subtext" data-traffic-edit>保留开始时间和已用量。设定新的到期时间后，周期按固定期限执行。</p>
 <p class="subtext" data-traffic-new>旧周期保留为历史记录，新周期从零开始计量。</p>
 <div class="user-quota-footer">
-<label class="check"><input name="traffic_enforce" type="checkbox"{{if .Plan.Enforce}} checked{{end}}>管控代理接入</label>
+<label class="check"><input name="traffic_auto_renew" type="checkbox"{{if .Plan.AutoRenew}} checked{{end}}>固定期限到期后自动开启下一周期</label>
 <button class="primary" name="action" value="user-traffic-plan">保存</button>
 </div></form>
 </div>{{end}}</div>
@@ -79,17 +89,26 @@
 <div class="scroll"><table><thead><tr><th>开始</th><th>结束</th><th>状态</th><th>总量</th><th>下载</th><th>上传</th></tr></thead><tbody>
 {{range .QuotaPeriods}}<tr><td class="user-quota-date">{{.StartLabel}}</td><td class="user-quota-date">{{.EndLabel}}</td><td>{{.StateLabel}}{{if .ExceededAt}} · 曾超量{{end}}</td><td>{{.QuotaLabel}}</td><td>{{bytes .RX}}</td><td>{{bytes .TX}}</td></tr>{{end}}
 </tbody></table></div></div>{{end}}
-<div class="card record-card">
-<h2>流量明细 · UTC</h2>
+</div>
+{{end}}{{end}}</section>
+{{end}}
+
+{{define "user-traffic"}}
+<section id="user-traffic">
+<div class="section-head"><h1>流量明细</h1><a href="{{.Base}}users?{{if .ShowArchived}}archived=1&amp;{{end}}selected={{.Selected}}">返回用户</a></div>
+{{range .Users}}
+<div class="card record-card user-history-layout">
+<div class="user-access-heading"><h2>{{.Name}} · UTC</h2>
 <nav class="selection-tabs" aria-label="选择流量时间范围">
 <a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}&amp;period=24h"{{if eq $.Period "24h"}} aria-current="true"{{end}}>近 24 小时</a>
 <a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}&amp;period=30d"{{if eq $.Period "30d"}} aria-current="true"{{end}}>近 30 天</a>
-</nav>
+</nav></div>
 <div class="scroll user-traffic-table"><table><thead><tr><th>{{if eq $.Period "30d"}}日期{{else}}小时{{end}}</th><th>下载</th><th>上传</th></tr></thead><tbody>
 {{range .Traffic}}<tr><th>{{.Hour}}</th><td>{{bytes .RX}}</td><td>{{bytes .TX}}</td></tr>{{end}}
 </tbody></table></div>
-</div></div>
-{{end}}{{end}}</section>
+</div>
+{{else}}<p class="notice">该用户不存在或已移出当前列表。</p>{{end}}
+</section>
 {{end}}
 
 {{define "quota-amount-field"}}

@@ -49,7 +49,7 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request) {
 	}
 	hash := core.Digest(token)
 	for _, u := range m.Users {
-		if u.Archived || !u.Enabled || !same(u.SubscriptionHash, hash) {
+		if u.Archived || !same(u.SubscriptionHash, hash) {
 			continue
 		}
 		s.writeSubscription(w, r, m, u)
@@ -68,7 +68,7 @@ func (s *Server) writeSubscription(w http.ResponseWriter, r *http.Request, m Mod
 	if err != nil {
 		log.Printf("subscription endpoint resolution failed: %v", err)
 	}
-	if err != nil || len(items) == 0 {
+	if err != nil {
 		http.Error(w, "subscription unavailable", 503)
 		return
 	}
@@ -102,7 +102,7 @@ func (s *Server) publishedEndpoints(m Model, u User) ([]subscription.PublishedNo
 	var items []subscription.PublishedNode
 	for _, id := range u.Nodes {
 		n, ok := m.Nodes[id]
-		if !ok || n.Archived || n.Revoked || n.Drained {
+		if !ok || !s.nodeOnline(n, time.Now()) || n.Drained {
 			continue
 		}
 		for _, e := range n.Endpoints {
@@ -146,7 +146,7 @@ func credentialReady(n Node, e subscription.Endpoint, u User) bool {
 	if revision, ok := u.Confirmed[e.ID]; ok && revision == u.CredentialRevision {
 		return true
 	}
-	if n.MonitoringOnly || n.Applied < u.CredentialRevision || n.Applied < n.DesiredRevision {
+	if n.MonitoringOnly || n.Applied < u.CredentialRevision {
 		return false
 	}
 	return n.AppliedInbounds[e.Tag] == e.Protocol

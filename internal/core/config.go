@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -43,6 +44,7 @@ type ServerConfig struct {
 }
 
 type AgentConfig struct {
+	CoreSocket         string            `json:"core_socket"`
 	ApplyValidates     bool              `json:"singbox_apply_validates"`
 	AdoptMatchingUsers bool              `json:"singbox_adopt_matching_users"`
 	BoxInbounds        []string          `json:"singbox_inbounds"`
@@ -77,7 +79,8 @@ func ServerDefaults() ServerConfig {
 
 func AgentDefaults() AgentConfig {
 	return AgentConfig{DataDir: "/var/lib/sing-box-control/agent", SQLite: "sqlite3", VNStat: "vnstat",
-		SampleInterval: 10, ReportInterval: 30, BoxBinary: "sing-box", BoxService: "sing-box.service"}
+		SampleInterval: 10, ReportInterval: 30, BoxBinary: "sing-box", BoxService: "sing-box.service",
+		CoreSocket: "/run/sing-box-control-core/control.sock"}
 }
 
 var inboundTagPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,80}$`)
@@ -96,12 +99,18 @@ func (c AgentConfig) ManagedInbounds() []string {
 var unitPattern = regexp.MustCompile(`^[a-zA-Z0-9_.@-]+\.service$`)
 
 func (c AgentConfig) Validate() error {
-	_, err := Origin(c.ManagerURL)
+	origin, err := Origin(c.ManagerURL)
 	if err != nil {
 		return err
 	}
 	if c.SampleInterval < 1 || c.SampleInterval > 3600 || c.ReportInterval < 1 || c.ReportInterval > 3600 {
 		return errors.New("interval must be 1–3600 seconds")
+	}
+	if c.CoreSocket != "" {
+		if origin.Scheme != "https" || !filepath.IsAbs(c.CoreSocket) {
+			return errors.New("managed core requires an HTTPS manager URL and an absolute socket path")
+		}
+		return nil
 	}
 	if c.BoxFlow != "" && c.BoxFlow != "xtls-rprx-vision" {
 		return errors.New("unsupported VLESS flow")

@@ -5,7 +5,7 @@
 <div class="card">
 {{if not .ShowArchived}}<form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>节点别名<input name="name" placeholder="可选，默认用系统主机名" maxlength="120"></label><button class="primary" name="action" value="node-create">注册节点并签发票据</button></form>{{end}}
 <div class="scroll"><table><thead><tr><th>节点</th><th>在线状态</th><th>最后心跳</th><th>sing-box</th><th>工作模式</th><th>协议入口</th><th>网卡流量</th></tr></thead><tbody>
-{{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{if .Archived}}<span class="state">已归档</span>{{else if .Online}}<span class="state online">在线</span>{{else}}<span class="state">离线</span>{{end}}</td><td>{{stamp .Heartbeat}}</td><td>{{.Status.SingBox}}</td><td>{{if .MonitoringOnly}}只监控{{else if .Heartbeat.IsZero}}待注册{{else}}托管 · {{if eq .Applied .DesiredRevision}}已同步{{else}}待应用{{end}}{{end}}</td><td>{{len .Endpoints}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
+{{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{if .Archived}}<span class="state">已归档</span>{{else if .CoreStopped}}<span class="state">已关机</span>{{else if .StopRequested}}<span class="state">关机待确认</span>{{else if .Online}}<span class="state online">上线</span>{{else}}<span class="state">下线</span>{{end}}</td><td>{{stamp .Heartbeat}}</td><td>{{.Status.SingBox}}</td><td>{{if .MonitoringOnly}}只监控{{else if .Heartbeat.IsZero}}待注册{{else}}托管 · {{if eq .Applied .DesiredRevision}}已同步{{else}}待应用{{end}}{{end}}</td><td>{{len .Endpoints}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
 {{else}}<tr><td colspan="7" class="empty">{{if $.ShowArchived}}暂无已归档节点。{{else}}还没有注册节点。{{end}}</td></tr>{{end}}</tbody></table></div></div>
 {{range .Nodes}}{{if eq .ID $.Selected}}{{$host := .}}
 <div class="record-layout">
@@ -24,8 +24,14 @@
 {{else}}
 <form class="node-settings" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <label>节点别名<input name="name" value="{{.Name}}" maxlength="120" placeholder="默认用系统主机名"></label><label class="check"><input type="checkbox" name="drained" {{if .Drained}}checked{{end}}>从订阅排空节点</label><div class="action-row"><button name="action" value="node-save">保存节点</button>
-<button name="action" value="node-ticket">重签票据</button><button name="action" value="node-revoke" class="danger" data-confirm="吊销后节点将停止同步。继续吗？">吊销凭证</button><button name="action" value="node-archive" class="danger" data-confirm="归档会吊销该节点的上报凭证并下架订阅入口。现有客户端仍可连接独立运行的 sing-box。继续吗？">归档节点</button></div></form>{{end}}
+{{if .Removing}}<p class="subtext">正在移除，等待关机和上报回执。</p>{{else}}
+<button name="action" value="node-ticket">重签票据</button>
+{{if .StopRequested}}<button name="action" value="node-start">启动</button>{{else}}<button name="action" value="node-stop" data-confirm="关闭该节点的代理服务？">关机</button>{{end}}
+<button name="action" value="node-archive" class="danger" data-confirm="立即撤下订阅入口，关机并完成上报后移除节点。继续吗？">移除节点</button>{{end}}</div></form>{{end}}
+{{template "rejected-batches" $}}
 </div><div class="card record-card"><h2>协议入口</h2>
+{{if .Status.CoreVersion}}<p class="subtext">Core {{.Status.CoreVersion}}</p>{{end}}
+{{if .AppliedInbounds}}<p class="subtext">Core 当前入站{{range $tag, $kind := .AppliedInbounds}} · {{$tag}} ({{$kind}}{{with index $host.Status.CorePorts $tag}}, 端口 {{.}}{{end}}){{end}}</p>{{end}}
 {{if .Archived}}
 <ul class="endpoint-list">{{range .Endpoints}}<li>{{.Tag}} · {{.Protocol}} · {{.Server}}:{{.Port}}</li>{{else}}<li>暂无协议入口。</li>{{end}}</ul>
 {{else}}<nav class="selection-tabs" aria-label="选择协议入口">

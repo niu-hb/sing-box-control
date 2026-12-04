@@ -8,6 +8,20 @@ document.addEventListener("submit", (event) => {
 document.querySelectorAll("[data-select]").forEach((input) => {
   input.addEventListener("focus", () => input.select());
 });
+
+const ruleFormat = document.querySelector("[data-rule-format]");
+if (ruleFormat) {
+  const preview = document.getElementById("rules-preview");
+  const outputs = document.querySelectorAll("[data-rule-output]");
+  const update = () => {
+    preview.value = outputs[ruleFormat.selectedIndex].content.textContent;
+    preview.scrollTop = 0;
+    preview.scrollLeft = 0;
+  };
+  ruleFormat.addEventListener("change", update);
+  update();
+}
+
 const transport = document.querySelector(".transport select[name=mode]");
 if (transport) {
   const update = () => document.querySelectorAll("[data-mode]").forEach((field) => {
@@ -88,7 +102,7 @@ document.querySelectorAll("[data-subscription]").forEach((details) => {
 
 const volumeUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
 function chartVolume(bytes) {
-  const position = bytes > 0 ? Math.min(volumeUnits.length - 1, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
+  const position = bytes >= 1 ? Math.min(volumeUnits.length - 1, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
   return Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(bytes / 1024 ** position) + " " + volumeUnits[position];
 }
 
@@ -101,7 +115,7 @@ function drawTrafficChart(canvas, rows) {
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   ctx.scale(scale, scale);
-  const left = 65;
+  const left = width < 260 ? 48 : 65;
   const right = width - 14;
   const top = 10;
   const bottom = height - 28;
@@ -124,7 +138,8 @@ function drawTrafficChart(canvas, rows) {
   }
   ctx.textAlign = "center";
   rows.forEach(({ day }, i) => {
-    if (width >= 360 || i % 2 === 0) ctx.fillText(day, x(i), bottom + 15);
+    const showLabel = width < 230 ? i === 0 || i === rows.length - 1 : width >= 360 || i % 2 === 0;
+    if (showLabel) ctx.fillText(day, x(i), bottom + 15);
   });
   for (const [key, color] of [["rx", "#55d8bf"], ["tx", "#8ab7fa"]]) {
     ctx.strokeStyle = color;
@@ -146,11 +161,10 @@ function drawTrafficChart(canvas, rows) {
 }
 
 document.querySelectorAll("[data-traffic-chart]").forEach((canvas) => {
-  const rows = Array.from(canvas.parentElement.querySelectorAll("[data-day]"), ({ dataset }) => ({
-    day: dataset.day,
-    rx: Number(dataset.rx),
-    tx: Number(dataset.tx),
-  }));
+  const rows = canvas.dataset.trafficChart.split(";").filter(Boolean).map((point) => {
+    const [day, rx, tx] = point.split(",");
+    return { day, rx: Number(rx), tx: Number(tx) };
+  });
   const redraw = () => drawTrafficChart(canvas, rows);
   redraw();
   const observer = new ResizeObserver(redraw);

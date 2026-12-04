@@ -17,6 +17,8 @@ import (
 )
 
 const defaultConfig = "/etc/sing-box-control/agent.json"
+const componentName = "sbc-agent"
+const serviceUnit = componentName + ".service"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -27,7 +29,7 @@ func main() {
 
 func run(args []string) error {
 	original := args
-	f := flag.NewFlagSet("sbc-node", flag.ContinueOnError)
+	f := flag.NewFlagSet(componentName, flag.ContinueOnError)
 	f.Usage = help
 	file := f.String("config", defaultConfig, "agent configuration file")
 	if err := f.Parse(args); err != nil {
@@ -50,7 +52,7 @@ func run(args []string) error {
 	}
 	if args[0] == "status" && *file == defaultConfig && os.Geteuid() > 0 {
 		if cfg, err := os.Open(defaultConfig); errors.Is(err, os.ErrPermission) {
-			return core.BasicStatus("sing-box-control-agent.service")
+			return core.BasicStatus(serviceUnit)
 		} else if err == nil {
 			if err := cfg.Close(); err != nil {
 				return err
@@ -60,7 +62,7 @@ func run(args []string) error {
 	if os.Geteuid() == 0 && *file == defaultConfig {
 		switch args[0] {
 		case "enroll", "backup", "status", "check", "run":
-			return core.RunAs("sbc-agent", original)
+			return core.RunAs(componentName, original)
 		}
 	}
 	c := core.AgentDefaults()

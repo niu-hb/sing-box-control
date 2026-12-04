@@ -31,7 +31,7 @@ type trafficPlan struct {
 	Start      *time.Time `json:",omitempty"`
 	End        *time.Time `json:",omitempty"`
 	Months     int        `json:",omitempty"`
-	Enforce    bool       `json:",omitempty"`
+	AutoRenew  bool       `json:",omitempty"`
 }
 
 func (u User) Plan() trafficPlan {
@@ -72,7 +72,7 @@ func (p trafficPlan) StartInput() string {
 }
 
 func parseTrafficPlan(form url.Values) (*trafficPlan, error) {
-	p := &trafficPlan{Mode: form.Get("traffic_mode"), Enforce: form.Get("traffic_enforce") == "on"}
+	p := &trafficPlan{Mode: form.Get("traffic_mode"), AutoRenew: form.Get("traffic_auto_renew") == "on"}
 	var err error
 	if p.QuotaBytes, err = parseQuotaLimit(form); err != nil {
 		return nil, err
@@ -154,6 +154,8 @@ func quotaMinute(t time.Time) int64 {
 
 func (p trafficPlan) window(now time.Time) (start, expiry time.Time) {
 	switch p.Mode {
+	case quotaPermanent:
+		start = now.Truncate(time.Second)
 	case quotaMonthly:
 		start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 		expiry = start.AddDate(0, 1, 0)
@@ -162,13 +164,17 @@ func (p trafficPlan) window(now time.Time) (start, expiry time.Time) {
 		if p.End != nil {
 			return start, p.End.UTC()
 		}
-		// Use the target month's last day when the original day does not exist.
-		first := time.Date(start.Year(), start.Month()+time.Month(p.Months), 1,
-			start.Hour(), start.Minute(), 0, 0, time.UTC)
-		lastDay := first.AddDate(0, 1, -1).Day()
-		expiry = first.AddDate(0, 0, min(start.Day(), lastDay)-1)
+		expiry = fixedPeriodEnd(start, p.Months)
 	}
 	return start, expiry
+}
+
+func fixedPeriodEnd(start time.Time, months int) time.Time {
+	// Use the target month's last day when the original day does not exist.
+	first := time.Date(start.Year(), start.Month()+time.Month(months), 1,
+		start.Hour(), start.Minute(), start.Second(), 0, time.UTC)
+	lastDay := first.AddDate(0, 1, -1).Day()
+	return first.AddDate(0, 0, min(start.Day(), lastDay)-1)
 }
 
 type quotaUsage struct {

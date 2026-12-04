@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Page.Title}} · Sing-box Control</title><link rel="stylesheet" href="{{.Base}}assets/panel.css"><script defer src="{{.Base}}assets/panel.js"></script></head>
+<title>{{if and (eq .Page.Path "users") .Period}}流量明细{{else}}{{.Page.Title}}{{end}} · Sing-box Control</title><link rel="stylesheet" href="{{.Base}}assets/panel.css"><script defer src="{{.Base}}assets/panel.js"></script></head>
 <body><div class="layout">
 <aside class="sidebar"><a class="brand" href="{{.Base}}overview"><span class="mark" aria-hidden="true"></span><span>Sing-box Control</span></a>
 <nav aria-label="控制台导航">{{range .Navigation}}<a href="{{$.Base}}{{.Path}}"{{if eq .Path $.Page.Path}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav>
@@ -12,7 +12,7 @@
 {{if .Notice}}<div class="notice" role="status">{{.Notice}}{{if .Revealed}}<label>请立即复制，此值只显示一次<input readonly value="{{.Revealed}}" data-select></label>{{end}}</div>{{end}}
 {{if eq .Page.Path "overview"}}{{template "overview" .}}
 {{else if eq .Page.Path "nodes"}}{{template "nodes" .}}
-{{else if eq .Page.Path "users"}}{{template "users" .}}
+{{else if eq .Page.Path "users"}}{{if .Period}}{{template "user-traffic" .}}{{else}}{{template "users" .}}{{end}}
 {{else if eq .Page.Path "rules"}}{{template "rules" .}}
 {{else if eq .Page.Path "transport"}}{{template "transport" .}}
 {{else if eq .Page.Path "audit"}}{{template "audit" .}}

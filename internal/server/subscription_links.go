@@ -54,7 +54,7 @@ func (s *Server) subscriptionQR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, ok := m.Users[r.PathValue("id")]
-	if !ok || user.Archived || !user.Enabled || user.SubscriptionCiphertext == "" {
+	if !ok || user.Archived || user.SubscriptionCiphertext == "" {
 		http.NotFound(w, r)
 		return
 	}

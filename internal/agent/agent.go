@@ -25,6 +25,7 @@ type Agent struct {
 	Config   core.AgentConfig
 	DB       core.Store
 	client   *http.Client
+	core     *http.Client
 }
 
 type Applied struct {
@@ -47,7 +48,7 @@ func New(c core.AgentConfig, db core.Store) (*Agent, error) {
 		cl.CloseIdleConnections()
 		return nil, err
 	}
-	return &Agent{Config: c, DB: db, client: cl}, nil
+	return &Agent{Config: c, DB: db, client: cl, core: coreHTTP(c.CoreSocket)}, nil
 }
 
 func (a *Agent) identity() (protocol.Identity, error) {
@@ -112,6 +113,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if a.Config.CoreSocket != "" {
+		return a.runManaged(ctx)
+	}
 	if err := a.recover(ctx); err != nil {
 		log.Printf("pending configuration recovery: %v", err)
 	}
@@ -157,17 +161,22 @@ func (a *Agent) collectLoop(ctx context.Context) {
 }
 
 func (a *Agent) sync(ctx context.Context) error {
+	_, err := a.syncNode(ctx, nil)
+	return err
+}
+
+func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 	id, err := a.identity()
 	if err != nil {
-		return err
+		return false, err
 	}
 	var status protocol.Status
 	if _, err = a.DB.Get("local", "status", &status); err != nil {
-		return err
+		return false, err
 	}
 	var applied Applied
 	if _, err = a.DB.Get("local", "applied", &applied); err != nil {
-		return err
+		return false, err
 	}
 	if status.Name == "" {
 		status.Name = a.Config.Name
@@ -178,15 +187,18 @@ func (a *Agent) sync(ctx context.Context) error {
 	}
 	rows, err := a.DB.Rows("outbox", protocol.MaxBatches)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req := protocol.Report{AppliedInbounds: applied.Inbounds, MonitoringOnly: a.Config.BoxConfig == "", Status: status, Interval: a.Config.ReportInterval, Applied: applied.Revision}
+	if ctl != nil {
+		a.managedReport(ctx, ctl, &req)
+	}
 	keys := map[string]string{}
 	payloadSize := 0
 	for _, row := range rows {
 		var batch protocol.Batch
 		if err = json.Unmarshal([]byte(row.Value), &batch); err != nil {
-			return err
+			return false, err
 		}
 		payloadSize += len(row.Value)
 		if payloadSize > 1<<20 && len(req.Batches) > 0 {
@@ -201,33 +213,55 @@ func (a *Agent) sync(ctx context.Context) error {
 	}
 	var response protocol.Sync
 	if err = a.request(ctx, "sync", id.Token, req, &response); err != nil {
-		return err
+		return false, err
 	}
 	var ops strings.Builder
-	for _, ack := range response.Accepted {
+	for _, ack := range append(response.Accepted, response.Archived...) {
 		key, ok := keys[ack]
 		if !ok {
-			return errors.New("manager returned an unknown batch acknowledgment")
+			return false, errors.New("manager returned an unknown batch acknowledgment")
 		}
+		delete(keys, ack)
 		ops.WriteString(core.Drop("outbox", key))
 	}
 	now := time.Now().UTC()
 	ops.WriteString(core.Put("local", "last_sync", now))
+	if ctl != nil {
+		ctl.LastSuccess = now
+		ops.WriteString(core.Put("local", "core_control", *ctl))
+		if response.Desired != nil {
+			ops.WriteString(core.Put("local", "core_desired", response.Desired))
+		}
+	}
 	if err = a.DB.Write(ops.String()); err != nil {
-		return err
+		return false, err
 	}
 	core.StatusSnapshot(map[string]any{"last_sync": now, "hostname": status.Hostname, "stats": status.Stats, "monitoring_only": req.MonitoringOnly})
+	if ctl != nil {
+		pending, err := a.DB.Rows("outbox", 1)
+		if err != nil {
+			return false, err
+		}
+		if response.Desired != nil {
+			if err := a.applyCore(ctx, *response.Desired, ctl, len(pending) > 0); err != nil {
+				log.Printf("core authorization application: %v", err)
+			} else if err := a.DB.Write(core.Put("local", "core_control", *ctl)); err != nil {
+				return false, err
+			}
+		}
+		return len(pending) > 0, nil
+	}
 	if response.Desired == nil || a.Config.BoxConfig == "" {
-		return nil
+		return false, nil
 	}
 	if err = a.apply(ctx, *response.Desired, applied); err != nil {
 		applied.Message = "应用未完成：" + err.Error()
 		if writeErr := a.DB.Write(core.Put("local", "applied", applied)); writeErr != nil {
-			return errors.Join(err, writeErr)
+			return false, errors.Join(err, writeErr)
 		}
 		log.Printf("desired version %d: %v", response.Desired.Revision, err)
 	}
-	return nil
+	return false, nil
 }
 
 func (a *Agent) Status() (map[string]any, error) {
@@ -252,5 +286,12 @@ func (a *Agent) Status() (map[string]any, error) {
 	if len(rows) == protocol.MaxBatches {
 		pending += "+"
 	}
-	return map[string]any{"id": id.ID, "version": core.Version, "manager_url": a.Config.ManagerURL, "pending_batches": pending, "last_sync": last, "sample": status, "applied": applied}, nil
+	view := map[string]any{"id": id.ID, "version": core.Version, "manager_url": a.Config.ManagerURL, "pending_batches": pending, "last_sync": last, "sample": status, "applied": applied}
+	if a.Config.CoreSocket != "" {
+		managed, err := a.coreStatus(context.Background())
+		view["core_online"] = err == nil
+		view["applied"] = managed.Revision
+		view["inbounds"] = managed.Inbounds
+	}
+	return view, nil
 }

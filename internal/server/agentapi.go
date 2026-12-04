@@ -100,6 +100,12 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		n.Applied = req.Applied
 		n.AppliedInbounds = req.AppliedInbounds
 		n.MonitoringOnly = req.MonitoringOnly
+		n.CoreRunning, n.CoreStopped = req.CoreRunning, req.CoreStopped
+		if n.Removing && req.CoreStopped && req.Applied == n.DesiredRevision && req.Status.Pending <= len(req.Batches) {
+			n.Removing, n.Archived, n.Revoked = false, true, true
+			n.TokenHash, n.PendingHash, n.TicketHash = "", "", ""
+			m.log("节点已确认关机并移除 " + n.DisplayName())
+		}
 		m.Nodes[id] = n
 		resp, err := s.commitReport(m, n, req)
 		if err != nil {
@@ -121,7 +127,8 @@ func validReport(r protocol.Report) bool {
 			return false
 		}
 	}
-	if len(r.AppliedInbounds) > 32 || len(r.Status.StatsUsers) > 850 {
+	if len(r.AppliedInbounds) > 32 || len(r.Status.CorePorts) > 32 || len(r.Status.CoreVersion) > 120 ||
+		len(r.Status.StatsUsers) > protocol.MaxUsers || (r.CoreRunning && r.CoreStopped) {
 		return false
 	}
 	for _, id := range r.Status.StatsUsers {
@@ -134,23 +141,45 @@ func validReport(r protocol.Report) bool {
 			return false
 		}
 	}
+	for tag := range r.Status.CorePorts {
+		if r.AppliedInbounds[tag] == "" {
+			return false
+		}
+	}
 	if r.Interval < 1 || r.Interval > 3600 || len(r.Batches) > protocol.MaxBatches {
 		return false
 	}
 	for _, b := range r.Batches {
-		if !idPattern.MatchString(b.ID) || b.At.IsZero() || len(b.Traffic) > 1000 {
+		if !idPattern.MatchString(b.ID) {
 			return false
-		}
-		for _, t := range b.Traffic {
-			if (t.Source != "user" && t.Source != "net" && t.Source != "vnstat" && t.Source != "proxy") || len(t.Subject) > 120 || len(t.Period) > 64 || t.RX > 1<<50 || t.TX > 1<<50 {
-				return false
-			}
-			if t.Source == "vnstat" && !validVnstatPeriod(t.Period) {
-				return false
-			}
 		}
 	}
 	return true
+}
+
+func batchProblem(b protocol.Batch) string {
+	if b.At.IsZero() || len(b.Traffic) > protocol.MaxTraffic {
+		return "采样时间或批次大小无效"
+	}
+	for _, t := range b.Traffic {
+		if len(t.Subject) > 120 || len(t.Period) > 64 || t.RX > 1<<50 || t.TX > 1<<50 {
+			return "流量字段超出支持范围"
+		}
+		switch t.Source {
+		case "net", "proxy":
+		case "user":
+			if !idPattern.MatchString(t.Subject) || t.Cycle < 0 {
+				return "用户或周期标识无效"
+			}
+		case "vnstat":
+			if !validVnstatPeriod(t.Period) {
+				return "网卡快照周期无效"
+			}
+		default:
+			return "未知流量类型"
+		}
+	}
+	return ""
 }
 
 func validVnstatPeriod(period string) bool {
@@ -178,37 +207,31 @@ func (s *Server) commitReport(m Model, n Node, req protocol.Report) (protocol.Sy
 		return resp, err
 	}
 	for _, b := range req.Batches {
-		// Future samples belong to the manager's current period. Older samples retain their original time.
-		if b.At.After(now) {
-			b.At = now
+		if reason := batchProblem(b); reason != "" {
+			entry := rejectedBatch{Node: n.ID, Batch: b, Reason: reason}
+			sql.WriteString(strings.Replace(core.Put("rejected_report", n.ID+"/"+b.ID, entry), "INSERT OR REPLACE", "INSERT OR IGNORE", 1))
+			resp.Archived = append(resp.Archived, b.ID)
+			continue
 		}
-		allowed := b.Traffic[:0]
-		for _, t := range b.Traffic {
-			if t.Source == "user" {
-				u, ok := m.Users[t.Subject]
-				if !ok || (!assigned(u, n.ID) && !u.StatsHosts[n.ID]) {
-					continue
-				}
-			}
-			allowed = append(allowed, t)
-		}
-		b.Traffic = allowed
-		key := n.ID + "/" + b.ID
-		rowKey := b.At.UTC().Format(stampKey) + "/" + key
-		sql.WriteString("INSERT OR IGNORE INTO records VALUES('report'," + core.Quote(key) + ",'true');\n")
-		onlyNew := strings.Replace(core.Put("traffic", rowKey, trafficRecord{n.ID, b}), "INSERT OR REPLACE INTO records VALUES (", "INSERT INTO records SELECT ", 1)
-		sql.WriteString(strings.TrimSuffix(onlyNew, ");\n") + " WHERE changes()=1;\n")
-		sql.WriteString(trafficSQL(rowKey, n.ID, b.At.UTC(), now))
+		sql.WriteString(trafficBatchSQL(m, n.ID, b, now))
 		resp.Accepted = append(resp.Accepted, b.ID)
 	}
 	sql.WriteString(modelSQL(m))
 	if err := s.db.Write(sql.String()); err != nil {
 		return protocol.Sync{}, err
 	}
-	if err := s.reconcileQuotaBlocks(&m, now); err != nil {
+	// A large report can finish after the period boundary. Evaluate access using
+	// the successor period before sending the node an authorization change.
+	finished := time.Now().UTC()
+	if finished.Unix() != now.Unix() {
+		if err := s.refreshQuotaPeriods(m, finished); err != nil {
+			return protocol.Sync{}, err
+		}
+	}
+	if err := s.reconcileQuotaBlocks(&m, finished); err != nil {
 		return protocol.Sync{}, err
 	}
-	if !req.MonitoringOnly && req.Applied != m.Nodes[n.ID].DesiredRevision {
+	if !n.Archived && !req.MonitoringOnly && (req.Applied != m.Nodes[n.ID].DesiredRevision || n.StopRequested || !req.CoreRunning) {
 		desired, err := s.desired(m, n.ID)
 		if err != nil {
 			return protocol.Sync{}, err
@@ -218,7 +241,29 @@ func (s *Server) commitReport(m Model, n Node, req protocol.Report) (protocol.Sy
 	return resp, nil
 }
 
-func trafficSQL(rowKey, node string, at, now time.Time) string {
+func trafficBatchSQL(m Model, nodeID string, b protocol.Batch, now time.Time) string {
+	if b.At.After(now) {
+		b.At = now
+	}
+	allowed := make([]protocol.Traffic, 0, len(b.Traffic))
+	for _, t := range b.Traffic {
+		if t.Source == "user" {
+			u, ok := m.Users[t.Subject]
+			if !ok || (!assigned(u, nodeID) && !u.StatsHosts[nodeID]) {
+				continue
+			}
+		}
+		allowed = append(allowed, t)
+	}
+	b.Traffic = allowed
+	key := nodeID + "/" + b.ID
+	rowKey := b.At.UTC().Format(stampKey) + "/" + key
+	onlyNew := strings.Replace(core.Put("traffic", rowKey, trafficRecord{nodeID, b}), "INSERT OR REPLACE INTO records VALUES (", "INSERT INTO records SELECT ", 1)
+	return "INSERT OR IGNORE INTO records VALUES('report'," + core.Quote(key) + ",'true');\n" +
+		strings.TrimSuffix(onlyNew, ");\n") + " WHERE changes()=1;\n" + trafficSQL(rowKey, nodeID, b.At.UTC())
+}
+
+func trafficSQL(rowKey, node string, at time.Time) string {
 	// The temporary table tracks whether this batch inserted a payload in this transaction.
 	// Duplicate reports acknowledge the existing batch without adding any traffic again.
 	quotedNode, quotedDay := core.Quote(node), core.Quote(at.Format(time.DateOnly))
@@ -271,29 +316,36 @@ WHERE EXISTS(SELECT 1 FROM accepted) AND r.bucket='traffic' AND r.key=%[3]s
   AND json_extract(j.value,'$.Source') IN ('user','net','proxy')
 ON CONFLICT(node,source,subject,hour) DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx;
 WITH usage AS (
- SELECT json_extract(j.value,'$.Subject') id, sum(json_extract(j.value,'$.RX')) rx, sum(json_extract(j.value,'$.TX')) tx
+ SELECT json_extract(j.value,'$.Subject') id, COALESCE(json_extract(j.value,'$.Cycle'),0) cycle,
+        sum(json_extract(j.value,'$.RX')) rx, sum(json_extract(j.value,'$.TX')) tx
  FROM records r,json_each(r.value,'$.Traffic') j
  WHERE EXISTS(SELECT 1 FROM accepted) AND r.bucket='traffic' AND r.key=%[3]s
    AND json_extract(j.value,'$.Source')='user'
- GROUP BY id
+ GROUP BY id,cycle
 ), rated AS (
- SELECT usage.*,COALESCE(
+ SELECT usage.*,CASE WHEN cycle>0 THEN cycle ELSE
   (SELECT start_at FROM user_quota_periods p WHERE p.user_id=usage.id
-   AND p.start_at<=%[5]d AND (p.end_at IS NULL OR p.end_at>%[5]d) ORDER BY start_at DESC LIMIT 1),
-  (SELECT start_at FROM user_quota_periods p WHERE p.user_id=usage.id AND p.state='active'
-   AND p.start_at<=%[7]d AND (p.end_at IS NULL OR p.end_at>%[7]d))
- ) start_at
+   AND p.start_at<=%[5]d AND (p.end_at IS NULL OR p.end_at>%[5]d) ORDER BY start_at DESC LIMIT 1)
+ END start_at
  FROM usage
+), amounts AS (
+ SELECT id,start_at,sum(rx) rx,sum(tx) tx FROM rated GROUP BY id,start_at
 )
-UPDATE user_quota_periods AS p SET rx=p.rx+rated.rx,tx=p.tx+rated.tx,
+UPDATE user_quota_periods AS p SET rx=p.rx+amounts.rx,tx=p.tx+amounts.tx,
  exceeded_at=COALESCE(p.exceeded_at, CASE WHEN p.quota<>'0' AND
-    p.rx+rated.rx+p.tx+rated.tx>CAST(p.quota AS NUMERIC) THEN max(%[5]d,p.start_at) END)
-FROM rated WHERE p.user_id=rated.id AND p.start_at=rated.start_at;
+    p.rx+amounts.rx+p.tx+amounts.tx>=CAST(p.quota AS NUMERIC) THEN max(%[5]d,p.start_at) END)
+FROM amounts WHERE p.user_id=amounts.id AND p.start_at=amounts.start_at;
 INSERT OR IGNORE INTO traffic_gaps_daily
 SELECT CASE json_extract(j.value,'$.Source') WHEN 'net' THEN 'net' ELSE 'proxy' END,%[2]s
 FROM records r,json_each(r.value,'$.Traffic') j
 WHERE EXISTS(SELECT 1 FROM accepted) AND r.bucket='traffic' AND r.key=%[3]s
-  AND json_extract(j.value,'$.Gap')=1 AND json_extract(j.value,'$.Source') IN ('net','user','proxy');
+  AND json_extract(j.value,'$.Source') IN ('net','user','proxy')
+  AND (json_extract(j.value,'$.Gap')=1 OR (json_extract(j.value,'$.Source')='user' AND NOT EXISTS (
+    SELECT 1 FROM user_quota_periods p WHERE p.user_id=json_extract(j.value,'$.Subject') AND (
+      (COALESCE(json_extract(j.value,'$.Cycle'),0)>0 AND p.start_at=json_extract(j.value,'$.Cycle')) OR
+      (COALESCE(json_extract(j.value,'$.Cycle'),0)=0 AND p.start_at<=%[5]d AND (p.end_at IS NULL OR p.end_at>%[5]d))
+    )
+  )));
 INSERT INTO net_latest
 SELECT %[1]s,json_extract(j.value,'$.Source'),%[3]s,
        json_extract(j.value,'$.RX'),json_extract(j.value,'$.TX')
@@ -303,5 +355,5 @@ WHERE EXISTS(SELECT 1 FROM accepted) AND r.bucket='traffic' AND r.key=%[3]s
        (json_extract(j.value,'$.Source')='vnstat' AND json_extract(j.value,'$.Period')='total'))
 ON CONFLICT(node) DO UPDATE SET source=excluded.source,stamp=excluded.stamp,rx=excluded.rx,tx=excluded.tx WHERE excluded.stamp>net_latest.stamp;
 DELETE FROM accepted;
-`, quotedNode, quotedDay, key, core.Quote(at.Format(core.TrafficHourLayout)), at.Unix(), core.Quote(at.Format(stampKey)), now.Unix())
+`, quotedNode, quotedDay, key, core.Quote(at.Format(core.TrafficHourLayout)), at.Unix(), core.Quote(at.Format(stampKey)))
 }

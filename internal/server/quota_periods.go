@@ -58,6 +58,8 @@ func (p quotaPeriod) EndLabel() string {
 	return time.Unix(*p.EndAt, 0).UTC().Format(time.DateTime)
 }
 
+func (p quotaPeriod) Used() uint64 { return p.RX + p.TX }
+
 func (p quotaPeriod) StateLabel() string {
 	switch p.State {
 	case "active":
@@ -92,7 +94,7 @@ func (p quotaPeriod) QuotaLabel() string {
 
 func (p quotaPeriod) overLimit() bool {
 	total := p.limit()
-	return total != 0 && (p.RX > total || p.TX > total-p.RX)
+	return total != 0 && (p.RX >= total || p.TX >= total-p.RX)
 }
 
 func (s *Server) latestQuotaPeriods() (map[string]quotaPeriod, error) {
@@ -151,9 +153,12 @@ func (s *Server) quotaPeriodUpdates(u User, current quotaPeriod, now time.Time) 
 		fmt.Fprintf(&sql, "UPDATE user_quota_periods SET state=%s,quota=%s WHERE user_id=%s AND start_at=%d;\n",
 			core.Quote(state), core.Quote(quota), core.Quote(u.ID), current.StartAt)
 	}
-	if p.Mode == quotaMonthly && current.EndAt != nil {
+	if (p.Mode == quotaMonthly || (p.Mode == quotaFixed && p.AutoRenew)) && current.EndAt != nil {
 		for next := time.Unix(*current.EndAt, 0).UTC(); !next.After(now); {
 			_, end := p.window(next)
+			if p.Mode == quotaFixed {
+				end = fixedPeriodEnd(next, max(p.Months, 1))
+			}
 			sql.WriteString(insertQuotaPeriod(u.ID, p, quota, next, end, now, false))
 			next = end
 		}
@@ -187,7 +192,7 @@ func (s *Server) refreshQuotaPeriods(m Model, now time.Time) error {
 	}
 	var sql strings.Builder
 	for id, u := range m.Users {
-		if u.Archived {
+		if u.Archived || u.TrafficPlan == nil {
 			continue
 		}
 		current := periods[id]
@@ -218,25 +223,32 @@ func (s *Server) reconcileQuotaBlocks(m *Model, now time.Time) error {
 		p := periods[id]
 		reason := quotaBlockReason(u, p, now)
 		blocked := reason != ""
+		var cycle int64
+		if !blocked && !u.Archived {
+			cycle = p.StartAt
+		}
 		if reason == quotaBlockedExceeded && p.ExceededAt == nil {
 			fmt.Fprintf(&sql, "UPDATE user_quota_periods SET exceeded_at=%d WHERE user_id=%s AND start_at=%d;\n",
 				now.Unix(), core.Quote(id), p.StartAt)
 		}
-		if blocked == u.QuotaBlocked && reason == u.QuotaBlockReason {
+		if blocked == u.QuotaBlocked && reason == u.QuotaBlockReason && cycle == u.ActiveCycle {
 			continue
 		}
-		if blocked != u.QuotaBlocked && u.Enabled && !u.Archived {
+		wasBlocked, wasAllowed := u.QuotaBlocked, u.proxyAllowed()
+		u.QuotaBlocked = blocked
+		u.QuotaBlockReason = reason
+		u.ActiveCycle = cycle
+		// Renewal can change the accounting period while leaving the node's authorization intact.
+		if wasAllowed != u.proxyAllowed() {
 			for _, nodeID := range u.Nodes {
 				nodes[nodeID] = true
 			}
 		}
-		u.QuotaBlocked = blocked
-		u.QuotaBlockReason = reason
 		m.Users[id] = u
 		modelChanged = true
-		if blocked {
+		if blocked && !wasBlocked {
 			m.log(u.QuotaBlockLabel() + "停用用户 " + u.Name)
-		} else {
+		} else if !blocked && wasBlocked {
 			m.log("解除用户流量限制 " + u.Name)
 		}
 	}
@@ -259,7 +271,7 @@ func (s *Server) reconcileQuotaBlocks(m *Model, now time.Time) error {
 }
 
 func quotaBlockReason(u User, p quotaPeriod, now time.Time) string {
-	if u.Archived || !u.Plan().Enforce {
+	if u.Archived {
 		return ""
 	}
 	switch {
@@ -318,7 +330,7 @@ func (s *Server) editCurrentQuota(user *User, form url.Values, now time.Time) (s
 	if err != nil {
 		return "", err
 	}
-	plan.Enforce = form.Get("traffic_enforce") == "on"
+	plan.AutoRenew = form.Get("traffic_auto_renew") == "on"
 	expirySQL := "end_at"
 	if raw := strings.TrimSpace(form.Get("traffic_end")); raw != "" && raw != current.EndInput() {
 		end, err := time.Parse(quotaStartForm, raw)

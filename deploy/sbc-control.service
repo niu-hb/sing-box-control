@@ -5,12 +5,12 @@ After=network-online.target
 
 [Service]
 Type=exec
-User=sbc-server
-Group=sbc-server
+User=sbc-control
+Group=sbc-control
 UMask=0077
-RuntimeDirectory=sing-box-control-server
+RuntimeDirectory=sbc-control
 RuntimeDirectoryMode=0755
-ExecStart=/usr/local/lib/sing-box-control/control-server --config /etc/sing-box-control/server.json run
+ExecStart=/usr/local/lib/sing-box-control/sbc-control --config /etc/sing-box-control/server.json run
 Restart=on-failure
 RestartSec=4s
 NoNewPrivileges=yes

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -22,7 +24,6 @@ var panelNavigation = []panelPage{
 	{"nodes", "节点"},
 	{"users", "用户"},
 	{"rules", "订阅规则"},
-	{"transport", "访问与证书"},
 	{"audit", "审计"},
 	{"help", "帮助"},
 }
@@ -125,12 +126,28 @@ func (s *Server) loadPanelPage(view *pageView) error {
 		return err
 	}
 	switch view.Page.Path {
-	case "overview", "nodes", "users":
+	case "overview":
+		if err := s.loadRejectedBatches(view, m, ""); err != nil {
+			return err
+		}
+		return s.loadTrafficPage(view, m)
+	case "nodes":
+		if view.Selected != "" {
+			if err := s.loadRejectedBatches(view, m, view.Selected); err != nil {
+				return err
+			}
+		}
+		return s.loadTrafficPage(view, m)
+	case "users":
 		return s.loadTrafficPage(view, m)
 	case "rules":
 		view.Rules, view.Draft = m.Rules, string(m.Rules.Draft)
 		if !hasPolicy(m.Rules.Draft) {
 			view.Draft = string(subscription.Default())
+		}
+		var formatted bytes.Buffer
+		if json.Indent(&formatted, []byte(view.Draft), "", "  ") == nil {
+			view.Draft = formatted.String()
 		}
 		view.RuleHistory, err = s.recentRevisions("rules")
 		if err == nil {
@@ -161,6 +178,19 @@ func (s *Server) loadTransportPage(view *pageView) error {
 }
 
 func (s *Server) loadTrafficPage(view *pageView, m Model) error {
+	if view.Page.Path == "users" && (view.Period == "24h" || view.Period == "30d") {
+		user, found := m.Users[view.Selected]
+		if !found || user.Archived != view.ShowArchived {
+			return nil
+		}
+		traffic, err := s.userTraffic(user.ID, view.Period)
+		if err != nil {
+			return err
+		}
+		view.Users = []userView{{User: user, Traffic: traffic}}
+		return nil
+	}
+	view.Period = ""
 	nodes, users, err := s.totals()
 	if err != nil {
 		return err
@@ -169,7 +199,7 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 		if node.Archived != (view.Page.Path == "nodes" && view.ShowArchived) {
 			continue
 		}
-		online := !node.Revoked && time.Since(node.Heartbeat) < core.Seconds(s.config.HeartbeatMisses*node.Interval)
+		online := s.nodeOnline(node, time.Now())
 		if online {
 			view.Online++
 		}
@@ -222,24 +252,17 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 		if user, found := m.Users[view.Selected]; (!found || user.Archived != view.ShowArchived) && len(view.Users) > 0 {
 			view.Selected = view.Users[0].ID
 		}
-		if view.Period != "30d" {
-			view.Period = "24h"
-		}
 		for i := range view.Users {
 			item := &view.Users[i]
 			if item.ID != view.Selected {
 				continue
-			}
-			item.Traffic, err = s.userTraffic(item.ID, view.Period)
-			if err != nil {
-				return err
 			}
 			query := fmt.Sprintf("SELECT %s FROM user_quota_periods WHERE user_id=%s ORDER BY start_at DESC LIMIT %d;",
 				quotaColumns, core.Quote(item.ID), displayedQuotaPeriods)
 			if err = s.db.Query(query, &item.QuotaPeriods); err != nil {
 				return err
 			}
-			if item.Enabled && item.SubscriptionCiphertext != "" {
+			if item.SubscriptionCiphertext != "" {
 				item.SubscriptionURL, err = s.subscriptionURL(item.User)
 				if err != nil {
 					return err
@@ -269,12 +292,12 @@ func panelActionDestination(action string) string {
 	switch {
 	case strings.HasPrefix(action, "node-"), strings.HasPrefix(action, "endpoint-"):
 		return "nodes"
+	case strings.HasPrefix(action, "batch-"):
+		return "overview"
 	case strings.HasPrefix(action, "user-"), action == "users-revert":
 		return "users"
 	case strings.HasPrefix(action, "rules-"):
 		return "rules"
-	case strings.HasPrefix(action, "transport-"):
-		return "transport"
 	default:
 		return ""
 	}

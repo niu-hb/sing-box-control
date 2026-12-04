@@ -149,6 +149,7 @@ func (s *Server) routeMux(panel, sub string) *http.ServeMux {
 	mux.HandleFunc("POST "+panel+"login", s.login)
 	mux.HandleFunc("POST "+panel+"action", s.action)
 	mux.HandleFunc("GET "+panel+"certificate", s.certificate)
+	mux.HandleFunc("GET "+panel+"batch", s.downloadRejectedBatch)
 	mux.HandleFunc("GET "+panel+"subscription-qr/{id}", s.subscriptionQR)
 	mux.HandleFunc("GET "+panel+"assets/panel.css", asset("panel.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET "+panel+"assets/panel.js", asset("panel.js", "text/javascript; charset=utf-8"))

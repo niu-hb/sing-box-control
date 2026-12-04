@@ -28,6 +28,8 @@ type userView struct {
 	SubscriptionURL                          string
 	StatsAvailable                           bool
 	StatsStatus                              string
+	StatsIssues                              []userStatsIssue
+	StatsReady                               int
 	EndpointStates                           []endpointState
 	Ready                                    bool
 	QuotaPending, QuotaMonitor, QuotaManaged int
@@ -39,6 +41,8 @@ type trafficDay struct {
 	RX, TX uint64
 }
 type pageView struct {
+	RejectedBatches                                       []rejectedBatchView
+	PendingBatches                                        int
 	RulePreview                                           []policyOutput
 	EmptyEndpoint                                         subscription.Endpoint
 	Page                                                  panelPage
@@ -142,7 +146,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 		s.redirectWithFeedback(w, r, destination, result)
 		return
 	}
-	notice, secret, err := s.update(r.PostForm, act)
+	notice, secret, err := s.update(r.PostForm, act, admin.Username)
 	if err != nil {
 		notice = err.Error()
 	}
@@ -159,7 +163,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.panelPath(), http.StatusSeeOther)
 }
 
-func (s *Server) update(form url.Values, act string) (string, string, error) {
+func (s *Server) update(form url.Values, act, operator string) (string, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m, err := model(s.db)
@@ -170,8 +174,10 @@ func (s *Server) update(form url.Values, act string) (string, string, error) {
 	var secret, extra string
 	id := form.Get("id")
 	switch act {
-	case "node-create", "node-ticket", "node-revoke", "node-save", "node-archive", "node-restore", "endpoint-save", "endpoint-remove":
+	case "node-create", "node-ticket", "node-revoke", "node-save", "node-archive", "node-restore", "node-start", "node-stop", "endpoint-save", "endpoint-remove":
 		secret, err = s.updateNode(&m, id, form, act)
+	case "batch-ignore", "batch-retry":
+		return "流量档案已处理", "", s.resolveBatch(m, form, act, operator)
 	case "user-save", "user-traffic-plan", "user-quota-reset", "user-toggle", "user-subscription", "user-rotate", "user-credential", "user-disable-subscription", "user-confirm", "user-import-subscription", "user-archive", "user-restore":
 		now := time.Now().UTC()
 		if act == "user-traffic-plan" {
@@ -235,6 +241,9 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 	if !n.Archived && act == "node-restore" {
 		return "", errors.New("节点尚未归档")
 	}
+	if n.Removing && act != "node-archive" {
+		return "", errors.New("节点正在移除，请等待关机回执")
+	}
 	secret := ""
 	switch act {
 	case "node-create", "node-ticket":
@@ -242,12 +251,27 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 		n.TicketHash = core.Digest(secret)
 		n.TicketUntil = time.Now().Add(time.Duration(s.config.TicketMinutes) * time.Minute)
 		n.PendingHash = ""
+		if act == "node-create" {
+			m.Revision++
+			n.DesiredRevision = m.Revision
+		}
 		m.log("签发节点注册票据 " + n.Name)
 	case "node-restore":
 		n.Archived = false
 		m.log("恢复节点 " + n.DisplayName())
-	case "node-revoke", "node-archive":
-		n.Archived = act == "node-archive"
+	case "node-archive", "node-start", "node-stop":
+		if n.Removing {
+			return "", nil
+		}
+		m.Revision++
+		n.DesiredRevision = m.Revision
+		n.StopRequested, n.Removing = act != "node-start", act == "node-archive"
+		if n.Removing && n.TokenHash == "" && n.Heartbeat.IsZero() {
+			n.Removing, n.Archived, n.Revoked = false, true, true
+			n.TicketHash = ""
+		}
+		m.log("更新节点运行目标 " + n.DisplayName() + " · " + act)
+	case "node-revoke":
 		n.Revoked = true
 		n.TokenHash, n.PendingHash, n.TicketHash = "", "", ""
 		if n.Archived {

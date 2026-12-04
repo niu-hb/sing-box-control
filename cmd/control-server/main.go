@@ -19,6 +19,8 @@ import (
 )
 
 const defaultConfig = "/etc/sing-box-control/server.json"
+const componentName = "sbc-control"
+const serviceUnit = componentName + ".service"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -29,7 +31,7 @@ func main() {
 
 func run(args []string) error {
 	original := args
-	flags := flag.NewFlagSet("sbc-control", flag.ContinueOnError)
+	flags := flag.NewFlagSet(componentName, flag.ContinueOnError)
 	flags.Usage = help
 	configFile := flags.String("config", defaultConfig, "server configuration file")
 	if err := flags.Parse(args); err != nil {
@@ -52,7 +54,7 @@ func run(args []string) error {
 	}
 	if args[0] == "status" && *configFile == defaultConfig && os.Geteuid() > 0 {
 		if cfg, err := os.Open(defaultConfig); errors.Is(err, os.ErrPermission) {
-			return core.BasicStatus("sing-box-control-server.service")
+			return core.BasicStatus(serviceUnit)
 		} else if err == nil {
 			if err := cfg.Close(); err != nil {
 				return err
@@ -61,14 +63,14 @@ func run(args []string) error {
 	}
 	if os.Geteuid() == 0 && *configFile == defaultConfig {
 		switch args[0] {
-		case "initialized", "init", "admin", "backup", "transport", "status", "check", "run":
+		case "initialized", "init", "admin", "backup", "import-settings", "transport", "status", "check", "run":
 			if args[0] == "transport" && len(args) == 3 && args[1] == "rollback" && args[2] == "--restart" {
-				if err := core.RunAs("sbc-server", []string{"transport", "rollback"}); err != nil {
+				if err := core.RunAs(componentName, []string{"transport", "rollback"}); err != nil {
 					return err
 				}
-				return exec.Command("systemctl", "restart", "sing-box-control-server.service").Run()
+				return exec.Command("systemctl", "restart", serviceUnit).Run()
 			}
-			return core.RunAs("sbc-server", original)
+			return core.RunAs(componentName, original)
 		}
 	}
 	c := core.ServerDefaults()
@@ -94,6 +96,11 @@ func run(args []string) error {
 		return account(db, args[2:], true)
 	case "backup":
 		return backup(db, c.DataDir, *configFile, args[1:])
+	case "import-settings":
+		if len(args) != 2 || args[1] != "--restored-state" || *configFile == defaultConfig {
+			return errors.New("use --config with a staging configuration and import-settings --restored-state")
+		}
+		return server.ImportSettings(db)
 	case "transport":
 		if len(args) < 2 || args[1] != "rollback" {
 			return errors.New("use transport rollback")
@@ -107,7 +114,7 @@ func run(args []string) error {
 			return err
 		}
 		if *restart {
-			return exec.Command("systemctl", "restart", "sing-box-control-server.service").Run()
+			return exec.Command("systemctl", "restart", serviceUnit).Run()
 		}
 		return nil
 	case "status", "check", "run":
@@ -126,7 +133,7 @@ func run(args []string) error {
 			payload["version"] = core.Version
 			payload["panel_url"] = core.URL(access.Current().PublicURL, access.Current().PanelPath)
 			payload["database"] = "ready"
-			if exec.Command("systemctl", "is-active", "--quiet", "sing-box-control-server.service").Run() == nil {
+			if exec.Command("systemctl", "is-active", "--quiet", serviceUnit).Run() == nil {
 				payload["service"] = "active"
 			}
 			return json.NewEncoder(os.Stdout).Encode(payload)

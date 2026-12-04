@@ -24,7 +24,10 @@ import (
 
 type counter struct{ RX, TX uint64 }
 type checkpoint struct {
+	CoreGeneration                                    string
+	CoreCounters                                      map[string]counter
 	LastStatsAt                                       time.Time
+	StatsStartedAt                                    time.Time `json:",omitzero"`
 	Boot, Invocation, NetworkSource, NetworkInterface string
 	Network                                           counter
 	Users                                             map[string]counter
@@ -37,7 +40,7 @@ func (a *Agent) collect(ctx context.Context) error {
 	a.sampleMu.Lock()
 	defer a.sampleMu.Unlock()
 	now := time.Now().UTC()
-	st := protocol.Status{Name: a.Config.Name, Version: core.Version, Interface: a.Config.Interface, SampledAt: now, SampleInterval: a.Config.SampleInterval}
+	st := protocol.Status{Name: a.Config.Name, Version: core.Version, Interface: a.Config.Interface, SampleInterval: a.Config.SampleInterval}
 	st.Hostname, _ = os.Hostname()
 	if st.Name == "" {
 		st.Name = st.Hostname
@@ -74,28 +77,56 @@ func (a *Agent) collect(ctx context.Context) error {
 	}
 	st.Clash, st.Connections = a.clash(ctx)
 	st.Stats = "未配置"
-	if a.Config.StatsAddress != "" {
-		samples := a.collectUsers(ctx, old, &current, &st, now, invocation, have)
+	var statsErr error
+	var counterAck protocol.CoreCounterAck
+	if a.Config.CoreSocket != "" {
+		var samples []protocol.Traffic
+		samples, counterAck, statsErr = a.collectCore(ctx, old, &current, &st)
+		traffic = append(traffic, samples...)
+	} else if a.Config.StatsAddress != "" {
+		var samples []protocol.Traffic
+		samples, statsErr = a.collectUsers(ctx, old, &current, &st, invocation, have)
 		traffic = append(traffic, samples...)
 	}
-	ops := core.Put("local", "status", st) + core.Put("local", "checkpoint", current)
-	if len(traffic) > 0 {
-		b := protocol.Batch{ID: core.UUID(), At: now, Traffic: traffic}
-		ops += core.Put("outbox", now.Format("2006-01-02T15:04:05.000000000Z")+"/"+b.ID, b)
-		ops += localHourlySQL(now, traffic)
+	st.SampledAt = time.Now().UTC()
+	batchAt := st.SampledAt
+	if !st.LastStatsAt.IsZero() && statsErr == nil && (a.Config.CoreSocket != "" || a.Config.StatsAddress != "") {
+		batchAt = st.LastStatsAt
 	}
-	return a.DB.Write(ops)
+	ops := core.Put("local", "status", st) + core.Put("local", "checkpoint", current)
+	const samplesPerBatch = 500
+	for len(traffic) > 0 {
+		count := min(len(traffic), samplesPerBatch)
+		samples := traffic[:count]
+		b := protocol.Batch{ID: core.UUID(), At: batchAt, Traffic: samples}
+		ops += core.Put("outbox", batchAt.Format("2006-01-02T15:04:05.000000000Z")+"/"+b.ID, b)
+		ops += localHourlySQL(batchAt, samples)
+		traffic = traffic[count:]
+	}
+	if err := a.DB.Write(ops); err != nil {
+		return errors.Join(err, statsErr)
+	}
+	return errors.Join(statsErr, a.acknowledgeCoreCounters(ctx, counterAck))
 }
 
-func (a *Agent) collectUsers(ctx context.Context, old checkpoint, current *checkpoint, status *protocol.Status, now time.Time, invocation string, have bool) []protocol.Traffic {
+func (a *Agent) collectUsers(ctx context.Context, old checkpoint, current *checkpoint, status *protocol.Status, invocation string, have bool) ([]protocol.Traffic, error) {
 	status.LastStatsAt = old.LastStatsAt
-	readings, err := queryStats(ctx, a.Config.StatsAddress)
-	if err != nil || len(readings) > 850 {
-		status.Stats = "采集异常"
-		return []protocol.Traffic{{Source: "proxy", Gap: true}}
+	sample, err := queryStats(ctx, a.Config.StatsAddress)
+	if err == nil && len(sample.Users) > 850 {
+		err = errors.New("Stats API returned too many users")
 	}
-	status.LastStatsAt, status.Stats = now, "已采集"
-	current.Users, current.LastStatsAt = readings, now
+	if err != nil {
+		status.Stats = "采集异常"
+		return []protocol.Traffic{{Source: "proxy", Gap: true}}, err
+	}
+	status.LastStatsAt, status.Stats = sample.At, "已采集"
+	readings := sample.Users
+	current.Users, current.LastStatsAt, current.StatsStartedAt = readings, sample.At, sample.StartedAt
+	restarted := invocation != "" && old.Invocation != "" && invocation != old.Invocation
+	if !sample.StartedAt.IsZero() && !old.StatsStartedAt.IsZero() {
+		// A systemd poll can race a reload. Prefer the generation of the counters themselves.
+		restarted = sample.StartedAt.Sub(old.StatsStartedAt) > statsStartTolerance
+	}
 	if invocation != "" {
 		current.Invocation = invocation
 	}
@@ -109,8 +140,7 @@ func (a *Agent) collectUsers(ctx context.Context, old checkpoint, current *check
 	observed := map[string]bool{}
 	for _, name := range names {
 		prev, known := old.Users[name]
-		change, gap := userDelta(prev, readings[name], have && known,
-			invocation != "" && old.Invocation != "" && invocation != old.Invocation)
+		change, gap := userDelta(prev, readings[name], have && known, restarted)
 		total.RX += change.RX
 		total.TX += change.TX
 		total.Gap = total.Gap || gap
@@ -128,7 +158,7 @@ func (a *Agent) collectUsers(ctx context.Context, old checkpoint, current *check
 		}
 		traffic = append(traffic, protocol.Traffic{Source: "user", Subject: id, RX: change.RX, TX: change.TX, Gap: gap})
 	}
-	return append(traffic, total)
+	return append(traffic, total), nil
 }
 
 func userDelta(old, current counter, known, restarted bool) (counter, bool) {
