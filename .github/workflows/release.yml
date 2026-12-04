@@ -28,9 +28,7 @@ jobs:
           go test ./...
           if grep -q $'\r' install.sh; then exit 1; fi
           bash -n install.sh
-          bash -n scripts/package-sing-box-stats.sh
           bash -n scripts/package-sbc-core.sh
-          python3 -c "import ast, pathlib; ast.parse(pathlib.Path('deploy/apply-sing-box-users.py').read_text())"
           node --check internal/server/web/panel.js
       - uses: actions/checkout@v6
         with:
@@ -57,13 +55,13 @@ jobs:
             ldflags="-s -w -X sing-box-control/internal/core.Version=$version"
             go build -trimpath -ldflags="$ldflags" -o "$work/sbc-control" ./cmd/control-server
             go build -trimpath -ldflags="$ldflags" -o "$work/sbc-agent" ./cmd/node-agent
-            install -m 644 deploy/*.service deploy/50-sing-box-control.rules config/compatibility.json "$work"
-            install -m 755 install.sh deploy/apply-sing-box-users.py "$work"
+            install -m 644 deploy/*.service deploy/50-sing-box-control.rules "$work"
+            install -m 755 install.sh "$work"
             install -m 0755 "$RUNNER_TEMP/sbc-core/$arch/sbc-core" "$work"
             install -m 0644 "$RUNNER_TEMP/sbc-core/$arch/sbc-core-LICENSE" "$work"
             tar -C "$work" -czf "dist/sing-box-control-linux-$arch.tar.gz" sbc-control sbc-agent sbc-core \
               sbc-control.service sbc-agent.service sbc-core.service \
-              50-sing-box-control.rules sbc-core-LICENSE install.sh compatibility.json apply-sing-box-users.py
+              50-sing-box-control.rules sbc-core-LICENSE install.sh
             rm -rf "$work"
           done
           cp install.sh dist/

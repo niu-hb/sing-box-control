@@ -15,10 +15,10 @@ import (
 
 const (
 	quotaPermanent = "permanent"
+	quotaCalendar  = "calendar"
 	quotaMonthly   = "monthly"
 	quotaFixed     = "fixed"
 	quotaStartForm = "2006-01-02T15:04"
-	lastQuotaYear  = 9999
 	quotaUnitM     = 1 << 20
 	quotaUnitG     = 1 << 30
 	quotaMaxDigits = 10
@@ -38,7 +38,7 @@ func (u User) Plan() trafficPlan {
 	if u.TrafficPlan != nil {
 		return *u.TrafficPlan
 	}
-	return trafficPlan{Mode: quotaMonthly}
+	return trafficPlan{Mode: quotaCalendar}
 }
 
 func (p trafficPlan) QuotaUnit() string {
@@ -64,33 +64,29 @@ func (p trafficPlan) QuotaInput() string {
 	return value.FloatString(quotaMaxDigits)
 }
 
-func (p trafficPlan) StartInput() string {
-	if p.Start == nil {
-		return ""
-	}
-	return p.Start.UTC().Format(quotaStartForm)
-}
-
-func parseTrafficPlan(form url.Values) (*trafficPlan, error) {
-	p := &trafficPlan{Mode: form.Get("traffic_mode"), AutoRenew: form.Get("traffic_auto_renew") == "on"}
+func parseTrafficPlan(form url.Values, now time.Time) (*trafficPlan, error) {
+	p := &trafficPlan{Mode: form.Get("traffic_mode")}
 	var err error
 	if p.QuotaBytes, err = parseQuotaLimit(form); err != nil {
 		return nil, err
 	}
 	switch p.Mode {
-	case quotaPermanent, quotaMonthly:
+	case quotaPermanent, quotaCalendar:
 		return p, nil
-	case quotaFixed:
+	case quotaMonthly, quotaFixed:
 		start, err := time.Parse(quotaStartForm, form.Get("traffic_start"))
-		if err != nil || start.Year() < 1 {
-			return nil, errors.New("请填写有效的 UTC 开始时间")
+		if err != nil || start.Year() < 1 || start.Year() >= 9999 {
+			return nil, errors.New("请选择有效的 UTC 开始时间")
 		}
-		months, err := strconv.Atoi(form.Get("traffic_months"))
-		maxMonths := (lastQuotaYear-start.Year())*12 + int(time.December-start.Month())
-		if err != nil || months < 1 || months > maxMonths {
-			return nil, errors.New("有效期须为正整数月，且到期年份不能超过 9999")
+		p.Start = &start
+		if p.Mode == quotaMonthly {
+			return p, nil
 		}
-		p.Start, p.Months = &start, months
+		end, err := time.Parse(quotaStartForm, form.Get("traffic_end"))
+		if err != nil || !end.After(now) || !end.After(start) {
+			return nil, errors.New("结束时间须晚于当前时间和开始时间")
+		}
+		p.End = &end
 		return p, nil
 	default:
 		return nil, errors.New("请选择有效的流量有效期")
@@ -121,13 +117,6 @@ func parseQuotaLimit(form url.Values) (*uint64, error) {
 		quota, err := parseQuotaAmount(raw, unit)
 		return &quota, err
 	}
-	if raw := strings.TrimSpace(form.Get("traffic_quota_bytes")); raw != "" {
-		quota, err := strconv.ParseUint(raw, 10, 64)
-		if err != nil {
-			return nil, errors.New("流量总量须为非负整数（字节）")
-		}
-		return &quota, nil
-	}
 	return nil, nil
 }
 
@@ -156,9 +145,23 @@ func (p trafficPlan) window(now time.Time) (start, expiry time.Time) {
 	switch p.Mode {
 	case quotaPermanent:
 		start = now.Truncate(time.Second)
-	case quotaMonthly:
-		start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	case quotaCalendar:
+		start = calendarMonth(now)
 		expiry = start.AddDate(0, 1, 0)
+	case quotaMonthly:
+		start = now.UTC().Truncate(time.Minute)
+		if p.Start != nil {
+			start = p.Start.UTC()
+		}
+		anchor := start
+		if now.After(anchor) {
+			months := monthDistance(anchor, now)
+			start = fixedPeriodEnd(anchor, months)
+			if start.After(now) {
+				start = fixedPeriodEnd(anchor, months-1)
+			}
+		}
+		expiry = nextMonthlyEnd(anchor, start)
 	case quotaFixed:
 		start = p.Start.UTC()
 		if p.End != nil {
@@ -167,6 +170,24 @@ func (p trafficPlan) window(now time.Time) (start, expiry time.Time) {
 		expiry = fixedPeriodEnd(start, p.Months)
 	}
 	return start, expiry
+}
+
+func calendarMonth(t time.Time) time.Time {
+	t = t.UTC()
+	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+func monthDistance(anchor, other time.Time) int {
+	return (other.Year()-anchor.Year())*12 + int(other.Month()-anchor.Month())
+}
+
+func nextMonthlyEnd(anchor, start time.Time) time.Time {
+	months := monthDistance(anchor, start)
+	end := fixedPeriodEnd(anchor, months)
+	if !end.After(start) {
+		end = fixedPeriodEnd(anchor, months+1)
+	}
+	return end
 }
 
 func fixedPeriodEnd(start time.Time, months int) time.Time {

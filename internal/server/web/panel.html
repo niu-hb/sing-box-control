@@ -7,7 +7,7 @@
 <form method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="action" value="logout" class="quiet">退出登录</button></form>
 </aside>
 <main>
-<header class="mast"><p>节点控制台</p><a class="quiet" href="{{.Base}}{{.Page.Path}}{{if .ShowArchived}}?archived=1{{if .Selected}}&amp;selected={{.Selected}}{{end}}{{if .Period}}&amp;period={{.Period}}{{end}}{{else if .Selected}}?selected={{.Selected}}{{if .SelectedEndpoint}}&amp;endpoint={{.SelectedEndpoint}}{{end}}{{if .Period}}&amp;period={{.Period}}{{end}}{{end}}">刷新</a></header>
+<header class="mast"><p>节点控制台</p><a class="quiet" href="{{.Base}}{{.Page.Path}}{{if .ShowArchived}}?archived=1{{if .Selected}}&amp;selected={{.Selected}}{{end}}{{if .Period}}&amp;period={{.Period}}{{end}}{{else if .Selected}}?selected={{.Selected}}{{if .Period}}&amp;period={{.Period}}{{end}}{{end}}">刷新</a></header>
 {{if not .Secure}}<p class="warning">当前面板通过 HTTP 访问。公网链路上的会话和凭据以明文传输。</p>{{end}}
 {{if .Notice}}<div class="notice" role="status">{{.Notice}}{{if .Revealed}}<label>请立即复制，此值只显示一次<input readonly value="{{.Revealed}}" data-select></label>{{end}}</div>{{end}}
 {{if eq .Page.Path "overview"}}{{template "overview" .}}

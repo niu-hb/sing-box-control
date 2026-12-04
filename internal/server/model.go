@@ -17,7 +17,7 @@ type Node struct {
 	ReportIP                                          string
 	ID, Name, TokenHash, PendingHash, TicketHash      string
 	TicketUntil, Heartbeat                            time.Time
-	Revoked, Drained, MonitoringOnly                  bool
+	Revoked, Drained                                  bool
 	CoreRunning, CoreStopped, StopRequested, Removing bool
 	Applied, DesiredRevision                          uint64
 	AppliedInbounds                                   map[string]string
@@ -45,7 +45,6 @@ type User struct {
 	Nodes                      []string
 	Credentials                map[string]string
 	CredentialRevision         uint64
-	Confirmed                  map[string]uint64
 	TrafficPlan                *trafficPlan `json:",omitempty"`
 	QuotaBlocked               bool         `json:",omitempty"`
 	QuotaBlockReason           string       `json:",omitempty"`

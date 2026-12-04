@@ -1,8 +1,8 @@
 {{define "rules"}}
 <section id="rules">
-<div class="section-head"><h1>订阅规则</h1><span class="pill">已发布版本 {{.Rules.Revision}}</span></div>
 <div class="card rules-toolbar">
 <div class="action-row">
+<span class="pill">已发布版本 {{.Rules.Revision}}</span>
 <button form="rules-draft-form" name="action" value="rules-draft">校验并保存草稿</button>
 <button form="rules-draft-form" class="primary" name="action" value="rules-publish" data-confirm="发布上次保存的草稿？">发布已保存草稿</button>
 <button form="rules-draft-form" name="action" value="rules-default" data-confirm="发布内置策略为新版本，并保留你的草稿？">恢复内置默认</button>

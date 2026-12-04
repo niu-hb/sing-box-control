@@ -1,6 +1,5 @@
 {{define "help"}}
 <section id="help">
-<div class="section-head"><h1>帮助</h1></div>
 <div class="help-grid">
 <article class="card tools">
 <h2>管理端访问与反向代理</h2>
@@ -17,7 +16,7 @@
 <p>先在节点页签发一次性注册票据，再在节点上执行 <code>sudo sbc-agent enroll</code> 并从标准输入提供票据。节点端配置文件为 <code>/etc/sing-box-control/agent.json</code>，修改后重启 Agent 服务。</p>
 <dl>
 <div><dt><code>manager_url</code> 与 <code>ca_file</code></dt><dd>前者填写 Agent 可访问的管理端对外地址。使用系统信任的 HTTPS 证书时，<code>ca_file</code> 可留空。</dd></div>
-<div><dt><code>core_socket</code></dt><dd>Agent 通过这个本机 Socket 与独立的 sbc-core 通信。协议监听和 TLS 在节点配置中维护，面板协议入口用于发布订阅。</dd></div>
+<div><dt><code>core_socket</code></dt><dd>Agent 通过这个本机 Socket 与独立的 sbc-core 通信。协议监听和 TLS 在节点配置中维护，订阅公开地址在 Control 主机的 <code>subscription_endpoints_file</code> 中维护。</dd></div>
 <div><dt>节点启动和关机</dt><dd>只操作 sbc-core，Agent 保持运行。连续一小时上报失败会关机，补报完成后按 Control 的最新目标恢复。节点下线或关机时从订阅自动剔除。</dd></div>
 </dl>
 </article>
@@ -27,15 +26,18 @@
 <dl>
 <div><dt><code>interface</code> 与 <code>vnstat</code></dt><dd>指定要统计的网卡及 vnStat 命令。管理端按节点保存 vnStat 快照再合计。未使用 vnStat 时，Agent 从 Linux 网卡计数器计算增量。</dd></div>
 <div><dt>用户流量</dt><dd>sbc-core 按用户累计字节数，Agent 上报采样增量，Control 按采样结束时间归属周期。异常批次可从概览的「待处理」进入查看。</dd></div>
+<div><dt>上报前待传</dt><dd>最近一次上报发出前，Agent 本地队列中的流量批次数，包含该次请求正在发送的批次。</dd></div>
 <div><dt><code>singbox_sample_interval</code> 与 <code>report_interval</code></dt><dd>分别设置采样和上报间隔，默认 10 秒和 30 秒。断线期间已采集的数据会在恢复后补报。</dd></div>
 </dl>
 </article>
 <article class="card tools">
 <h2><a href="{{.Base}}users">用户、配额与订阅</a></h2>
 <dl>
-<div><dt>修改现有周期</dt><dd>保留开始时间和已用量。可延长到期时间，或调整总量。手动设定新的到期时间后，周期按固定期限执行。</dd></div>
+<div><dt>修改现有周期</dt><dd>保留开始时间和已用量。可调整总量，也可调整一次性配额的结束时间。</dd></div>
 <div><dt>开启新周期</dt><dd>保留旧周期记录，新周期从零计量。总量支持 M/G，留空沿用 <code>subscription_quota_bytes</code>，填 0 表示不限量。</dd></div>
-<div><dt>代理接入</dt><dd>用户需要有效周期。达到限额或到期且未续期时，由 Control 下发停用。月度周期在每月 1 日 UTC 0 点刷新，固定期限可选择自动续期，永久周期没有到期时间。自动续期且接入权限未变时，已有连接继续使用。</dd></div>
+<div><dt>固定周期与周期性</dt><dd>固定周期在每月 1 日 00:00（UTC）刷新。周期性配额可选 UTC 开始时间，之后按月同日同一时间刷新，短月在月末刷新。</dd></div>
+<div><dt>一次性与永不过期</dt><dd>一次性配额可以选择开始和结束时间，结束默认是开始后的一个月。永不过期没有结束时间。</dd></div>
+<div><dt>代理接入</dt><dd>用户需要有效周期。达到限额或到期且未续期时，由 Control 下发停用。自动续期且接入权限未变时，已有连接继续使用。</dd></div>
 <div><dt>订阅与接入凭据</dt><dd>手动停用及配额限制期间，已有订阅仍可查看。重签订阅使旧链接失效，归档会撤销接入和订阅。</dd></div>
 </dl>
 </article>

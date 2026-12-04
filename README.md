@@ -27,9 +27,26 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 
 `--core-config` 提供本机维护的 sing-box JSON。可启用 VLESS、Hysteria2 和 AnyTLS，一个节点可配置多个入站。为每个入站设置稳定 `tag`，使面板发布入口与运行入站对应。证书、私钥和其他文件使用绝对路径，由 `sbc-core` 账户授权读取。用户凭据统一从 Control 下发。VLESS 可用本机 `users` 的首项指定入站统一的 `flow`，这些本机用户本身不会被授权。REALITY 入站在没有本机 `users` 时使用 `xtls-rprx-vision`。节点安装结束后，Agent 在成功同步并取得授权时启动 Core。
 
+在 Control 的 `server.json` 中可将 `subscription_endpoints_file` 指向仅运维人员和 `sbc-control` 可读的 JSON 文件。以面板显示的节点 ID 为键，填写该节点的订阅入口列表。重启 Control 后应用。指定节点的列表会替换其原有入口，空列表清除该节点的入口，未列出的节点沿用现有发布配置。
+
+```json
+{
+  "面板上的节点 ID": [
+    {
+      "Tag": "anytls",
+      "Protocol": "anytls",
+      "Server": "node.example",
+      "Port": 443,
+      "TLS": {"ServerName": "node.example"},
+      "Published": true
+    }
+  ]
+}
+```
+
 ## 日常操作
 
-- Control 按 UTC 管理配额。总量 `0` 表示不限量，永久周期无需结束时间。达到限额、到期且未续期、手动停用或删除时，Control 经 Agent 下发撤权，Core 断开目标用户的连接。自动续期时，接入权限未变的用户继续使用现有连接。Core 按用户提供累计字节数，Agent 上报增量，Control 按采样结束时间归属周期。
+- Control 按 UTC 管理配额。固定周期在每月 1 日 00:00 刷新，周期性配额从所选开始时间按月滚动，短月按月末刷新。一次性配额可设置开始和结束时间，永不过期没有结束时间。总量 `0` 表示不限量。达到限额、到期且未续期、手动停用或删除时，Control 经 Agent 下发撤权，Core 断开目标用户的连接。自动续期时，接入权限未变的用户继续使用现有连接。Core 按用户提供累计字节数，Agent 上报增量，Control 按采样结束时间归属周期。
 - 关机只停止节点代理 Core，Agent 保持运行。节点下线或关机后自动从订阅剔除。重新上线且已发布的入口会重新出现在订阅中。用户因配额或禁用停用时，原订阅仍可查看周期、用量与节点，是否能接入由实际授权决定。
 - 连续一小时上报失败时，Agent 关闭 Core 并继续重试。恢复后先补报有效积压并取得最新授权，再启动 Core。Agent 自身退出时，Core 继续按有效授权提供代理。概览的「待处理」可查看待确认的节点移除和存档的异常流量批次。
 - `sbc-control status`、`sbc-agent status` 查询状态。服务日志使用 `journalctl -u sbc-control.service`、`journalctl -u sbc-agent.service`、`journalctl -u sbc-core.service`。

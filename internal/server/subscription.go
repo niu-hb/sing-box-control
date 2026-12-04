@@ -143,10 +143,7 @@ func credentialReady(n Node, e subscription.Endpoint, u User) bool {
 	if n.Revoked {
 		return false
 	}
-	if revision, ok := u.Confirmed[e.ID]; ok && revision == u.CredentialRevision {
-		return true
-	}
-	if n.MonitoringOnly || n.Applied < u.CredentialRevision {
+	if n.Applied < u.CredentialRevision {
 		return false
 	}
 	return n.AppliedInbounds[e.Tag] == e.Protocol

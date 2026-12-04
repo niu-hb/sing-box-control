@@ -102,8 +102,8 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 func (s *Server) show(w http.ResponseWriter, r *http.Request, se session, page panelPage, result panelFeedback) {
 	view := pageView{
 		Base: s.panelPath(), CSRF: se.CSRF, Secure: s.protected(r), Page: page,
-		Selected: r.URL.Query().Get("selected"), SelectedEndpoint: r.URL.Query().Get("endpoint"),
-		Period: r.URL.Query().Get("period"), ShowArchived: r.URL.Query().Get("archived") == "1",
+		Selected: r.URL.Query().Get("selected"),
+		Period:   r.URL.Query().Get("period"), ShowArchived: r.URL.Query().Get("archived") == "1",
 		Navigation: panelNavigation, Notice: result.Notice, Revealed: result.Revealed,
 	}
 	if err := s.loadPanelPage(&view); err != nil {
@@ -127,18 +127,11 @@ func (s *Server) loadPanelPage(view *pageView) error {
 	}
 	switch view.Page.Path {
 	case "overview":
-		if err := s.loadRejectedBatches(view, m, ""); err != nil {
+		if err := s.loadRejectedBatches(view, m); err != nil {
 			return err
 		}
 		return s.loadTrafficPage(view, m)
-	case "nodes":
-		if view.Selected != "" {
-			if err := s.loadRejectedBatches(view, m, view.Selected); err != nil {
-				return err
-			}
-		}
-		return s.loadTrafficPage(view, m)
-	case "users":
+	case "nodes", "users":
 		return s.loadTrafficPage(view, m)
 	case "rules":
 		view.Rules, view.Draft = m.Rules, string(m.Rules.Draft)
@@ -203,7 +196,7 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 		if online {
 			view.Online++
 		}
-		if !node.Archived && !node.Revoked && !node.MonitoringOnly && node.DesiredRevision > node.Applied {
+		if !node.Archived && !node.Revoked && node.DesiredRevision > node.Applied {
 			view.PendingNodes++
 		}
 		if !node.Status.LastStatsAt.IsZero() && node.Status.Stats == "已采集" && time.Since(node.Status.LastStatsAt) > core.Seconds(3*max(node.Interval, node.Status.SampleInterval, 10)) {
@@ -226,22 +219,11 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 		if node, found := m.Nodes[view.Selected]; (!found || node.Archived != view.ShowArchived) && len(view.Nodes) > 0 {
 			view.Selected = view.Nodes[0].ID
 		}
-		for _, node := range view.Nodes {
-			if node.ID != view.Selected || view.SelectedEndpoint == "new" {
-				continue
-			}
-			found := false
-			for _, endpoint := range node.Endpoints {
-				if endpoint.ID == view.SelectedEndpoint {
-					found = true
-					break
-				}
-			}
-			if !found && len(node.Endpoints) > 0 {
-				view.SelectedEndpoint = node.Endpoints[0].ID
-			}
-		}
 	case "users":
+		now := time.Now().UTC()
+		view.QuotaDefaultStart = now.Format(quotaStartForm)
+		view.QuotaDefaultEnd = fixedPeriodEnd(now, 1).Format(quotaStartForm)
+		view.DefaultQuotaLabel = (quotaPeriod{Quota: s.periodQuota(trafficPlan{})}).QuotaLabel()
 		for _, user := range m.Users {
 			if user.Archived != view.ShowArchived {
 				continue
@@ -290,7 +272,7 @@ func (s *Server) recentRevisions(bucket string) ([]uint64, error) {
 
 func panelActionDestination(action string) string {
 	switch {
-	case strings.HasPrefix(action, "node-"), strings.HasPrefix(action, "endpoint-"):
+	case strings.HasPrefix(action, "node-"):
 		return "nodes"
 	case strings.HasPrefix(action, "batch-"):
 		return "overview"
@@ -312,9 +294,6 @@ func (s *Server) redirectWithFeedback(w http.ResponseWriter, r *http.Request, de
 	if destination == "nodes" || destination == "users" {
 		if selected := r.PostForm.Get("id"); idPattern.MatchString(selected) {
 			query.Set("selected", selected)
-		}
-		if endpoint := r.PostForm.Get("endpoint"); destination == "nodes" && idPattern.MatchString(endpoint) {
-			query.Set("endpoint", endpoint)
 		}
 	}
 	target := s.panelPath() + destination

@@ -107,6 +107,12 @@ func New(config core.ServerConfig, db core.Store) (*Server, error) {
 	if err := s.backfillQuotaTraffic(); err != nil {
 		return nil, err
 	}
+	if err := s.migrateQuotaSchedules(time.Now().UTC()); err != nil {
+		return nil, err
+	}
+	if err := s.loadSubscriptionEndpoints(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 

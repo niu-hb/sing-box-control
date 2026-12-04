@@ -44,6 +44,8 @@ const displayedQuotaPeriods = 12
 
 func (p quotaPeriod) StartLabel() string { return time.Unix(p.StartAt, 0).UTC().Format(time.DateTime) }
 
+func (p quotaPeriod) StartInput() string { return time.Unix(p.StartAt, 0).UTC().Format(quotaStartForm) }
+
 func (p quotaPeriod) EndInput() string {
 	if p.EndAt == nil {
 		return ""
@@ -153,36 +155,21 @@ func (s *Server) quotaPeriodUpdates(u User, current quotaPeriod, now time.Time) 
 		fmt.Fprintf(&sql, "UPDATE user_quota_periods SET state=%s,quota=%s WHERE user_id=%s AND start_at=%d;\n",
 			core.Quote(state), core.Quote(quota), core.Quote(u.ID), current.StartAt)
 	}
-	if (p.Mode == quotaMonthly || (p.Mode == quotaFixed && p.AutoRenew)) && current.EndAt != nil {
+	if (p.Mode == quotaCalendar || p.Mode == quotaMonthly) && current.EndAt != nil {
+		anchor := start
+		if p.Start != nil {
+			anchor = *p.Start
+		}
 		for next := time.Unix(*current.EndAt, 0).UTC(); !next.After(now); {
-			_, end := p.window(next)
-			if p.Mode == quotaFixed {
-				end = fixedPeriodEnd(next, max(p.Months, 1))
+			end := calendarMonth(next).AddDate(0, 1, 0)
+			if p.Mode == quotaMonthly {
+				end = nextMonthlyEnd(anchor, next)
 			}
 			sql.WriteString(insertQuotaPeriod(u.ID, p, quota, next, end, now, false))
 			next = end
 		}
 	}
 	return sql.String()
-}
-
-func (s *Server) seedMonthlyHistory(id string, plan trafficPlan, now time.Time) (string, error) {
-	var rows []struct{ Oldest *int64 }
-	if err := s.db.Query("SELECT min(minute) oldest FROM user_quota_traffic WHERE user_id="+core.Quote(id)+";", &rows); err != nil {
-		return "", err
-	}
-	if len(rows) == 0 || rows[0].Oldest == nil {
-		return "", nil
-	}
-	first, _ := plan.window(time.Unix(*rows[0].Oldest*int64(time.Minute/time.Second), 0).UTC())
-	current, _ := plan.window(now)
-	var sql strings.Builder
-	for first.Before(current) {
-		_, next := plan.window(first)
-		sql.WriteString(insertQuotaPeriod(id, plan, s.periodQuota(plan), first, next, now, true))
-		first = next
-	}
-	return sql.String(), nil
 }
 
 func (s *Server) refreshQuotaPeriods(m Model, now time.Time) error {
@@ -195,15 +182,7 @@ func (s *Server) refreshQuotaPeriods(m Model, now time.Time) error {
 		if u.Archived || u.TrafficPlan == nil {
 			continue
 		}
-		current := periods[id]
-		if current.UserID == "" && u.Plan().Mode == quotaMonthly {
-			history, err := s.seedMonthlyHistory(id, u.Plan(), now)
-			if err != nil {
-				return err
-			}
-			sql.WriteString(history)
-		}
-		sql.WriteString(s.quotaPeriodUpdates(u, current, now))
+		sql.WriteString(s.quotaPeriodUpdates(u, periods[id], now))
 	}
 	if sql.Len() == 0 {
 		return nil
@@ -326,20 +305,22 @@ func (s *Server) editCurrentQuota(user *User, form url.Values, now time.Time) (s
 		return "", errors.New("配额周期已变化，请重新打开后再修改")
 	}
 	plan := user.Plan()
+	mode := form.Get("traffic_mode")
+	if mode != plan.Mode {
+		return "", errors.New("更换配额类型时请开启新周期")
+	}
 	plan.QuotaBytes, err = parseQuotaLimit(form)
 	if err != nil {
 		return "", err
 	}
-	plan.AutoRenew = form.Get("traffic_auto_renew") == "on"
 	expirySQL := "end_at"
-	if raw := strings.TrimSpace(form.Get("traffic_end")); raw != "" && raw != current.EndInput() {
+	if raw := strings.TrimSpace(form.Get("traffic_end")); mode == quotaFixed && raw != current.EndInput() {
 		end, err := time.Parse(quotaStartForm, raw)
 		if err != nil || !end.After(now) || end.Unix() <= current.StartAt {
 			return "", errors.New("新到期时间须晚于当前时间及周期开始时间")
 		}
 		start := time.Unix(current.StartAt, 0).UTC()
-		plan.Mode, plan.Start, plan.End = quotaFixed, &start, &end
-		plan.Months = max(plan.Months, 1)
+		plan.Start, plan.End = &start, &end
 		expirySQL = quotaEndSQL(end)
 	}
 	user.TrafficPlan = &plan
@@ -347,7 +328,7 @@ func (s *Server) editCurrentQuota(user *User, form url.Values, now time.Time) (s
 		core.Quote(s.periodQuota(plan)), core.Quote(plan.Mode), expirySQL, core.Quote(user.ID), current.StartAt), nil
 }
 
-func (s *Server) quotaEditSQL(before, after User, now time.Time, newPeriod bool) (string, error) {
+func (s *Server) openQuotaPeriod(after User, now time.Time) (string, error) {
 	rows, err := s.latestUserQuota(after.ID)
 	if err != nil {
 		return "", err
@@ -356,18 +337,11 @@ func (s *Server) quotaEditSQL(before, after User, now time.Time, newPeriod bool)
 	start, end := p.window(now)
 	quota := s.periodQuota(p)
 	if len(rows) == 0 {
-		return insertQuotaPeriod(after.ID, p, quota, start, end, now, !newPeriod), nil
+		return insertQuotaPeriod(after.ID, p, quota, start, end, now, false), nil
 	}
 	current := rows[0]
-	old := before.Plan()
 	id := core.Quote(after.ID)
-	if !newPeriod && p.Mode == old.Mode && p.StartInput() == old.StartInput() && p.Months == old.Months {
-		return fmt.Sprintf("UPDATE user_quota_periods SET quota=%s WHERE user_id=%s AND start_at=%d;\n",
-			core.Quote(quota), id, current.StartAt), nil
-	}
-	if p.Mode == quotaFixed && start.Unix() < now.Truncate(time.Minute).Unix() {
-		return "", errors.New("已有历史周期，新固定周期的开始时间须为当前分钟或将来")
-	}
+	// A replacement may use an earlier renewal anchor, while accounting starts at the cutover.
 	if start.Before(now) {
 		start = now.Truncate(time.Second)
 	}

@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os/exec"
 	"slices"
 	"strconv"
 	"time"
@@ -93,7 +94,7 @@ func (a *Agent) collectCore(ctx context.Context, old checkpoint, current *checkp
 	status.Stats, status.SingBox = "已采集", "运行中"
 	status.Connections, status.StatsUsers = sample.Connections, sample.Users
 	status.LastStatsAt = time.Now().UTC()
-	current.LastStatsAt, current.CoreGeneration = status.LastStatsAt, sample.Generation
+	current.CoreGeneration = sample.Generation
 	current.CoreCounters = make(map[string]counter, len(counters))
 	reset := old.CoreGeneration != sample.Generation
 	ack := protocol.CoreCounterAck{Generation: sample.Generation}
@@ -195,11 +196,12 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 }
 
 func (a *Agent) managedReport(ctx context.Context, ctl *coreControl, req *protocol.Report) {
-	req.MonitoringOnly = false
-	req.Applied, req.AppliedInbounds = 0, nil
 	status, err := a.coreStatus(ctx)
 	if err == nil {
 		req.CoreRunning = true
+		if status.Revision != 0 {
+			req.Status.Apply = "已生效"
+		}
 		req.Applied, req.AppliedInbounds = status.Revision, status.Inbounds
 		req.Status.CoreVersion, req.Status.CorePorts = status.Version, status.Ports
 		return
@@ -293,4 +295,10 @@ func (a *Agent) coreTimeout(ctx context.Context, ctl *coreControl) error {
 	}
 	ctl.Recovery = true
 	return a.DB.Write(core.Put("local", "core_control", *ctl))
+}
+
+func command(ctx context.Context, name string, args ...string) error {
+	c, cancel := context.WithTimeout(ctx, finalCollectionTimeout)
+	defer cancel()
+	return exec.CommandContext(c, name, args...).Run()
 }

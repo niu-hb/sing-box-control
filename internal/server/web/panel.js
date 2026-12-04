@@ -31,40 +31,78 @@ if (transport) {
   transport.addEventListener("change", update);
   update();
 }
-document.querySelectorAll(".endpoint-form").forEach((form) => {
-  const protocol = form.querySelector("[name=protocol]");
-  const update = () => form.querySelectorAll("[data-protocol]").forEach((field) => {
-    field.hidden = field.dataset.protocol !== protocol.value;
-    field.querySelector("input").disabled = field.hidden;
-  });
-  protocol.addEventListener("change", update);
-  update();
-});
-
 document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
   const operation = plan.querySelector("[name=traffic_operation]");
   const mode = plan.querySelector("[name=traffic_mode]");
-  const submit = plan.querySelector("button[type=submit], button[name=action]");
-  const show = (selector, visible) => {
-    plan.querySelectorAll(selector).forEach((field) => {
-      field.hidden = !visible;
-      const input = field.querySelector("input, select");
-      if (input) input.disabled = !visible;
-    });
+  const startField = plan.querySelector("[data-traffic-start]");
+  const endField = plan.querySelector("[data-traffic-end]");
+  const start = startField.querySelector("input");
+  const end = endField.querySelector("input");
+  const initialStart = start.value;
+  const initialEnd = end.value;
+  const editOption = operation?.querySelector('[value="edit"]');
+  const submit = plan.querySelector("button[name=action]");
+  let editing;
+  let customEnd = "";
+  const shiftMonths = (anchor, months) => {
+    const date = new Date(anchor);
+    const day = date.getUTCDate();
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() + months + 1, 0);
+    date.setUTCDate(Math.min(day, date.getUTCDate()));
+    return date;
+  };
+  const nextEnd = (value, rolling) => {
+    const date = new Date(value + "Z");
+    if (!Number.isFinite(date.valueOf())) return "";
+    const now = new Date(initialStart + "Z");
+    let months = 1;
+    if (rolling && date < now) {
+      months = (now.getUTCFullYear() - date.getUTCFullYear()) * 12
+        + now.getUTCMonth() - date.getUTCMonth();
+      if (shiftMonths(date, months) <= now) months++;
+    }
+    return shiftMonths(date, months).toISOString().slice(0, 16);
   };
   const refresh = () => {
-    const newPeriod = operation.value === "new";
-    const fixed = newPeriod && mode.value === "fixed";
-    show("[data-traffic-edit]", !newPeriod);
-    show("[data-traffic-new]", newPeriod);
-    show("[data-traffic-fixed]", fixed);
-    plan.querySelector("[name=traffic_start]").required = fixed;
-    plan.querySelector("[name=traffic_months]").required = fixed;
-    submit.textContent = newPeriod ? "开启新周期" : "保存修改";
-    submit.dataset.confirm = newPeriod ? "开启新周期后，已用量从零开始计量。继续吗？" : "";
+    if (editOption) {
+      editOption.disabled = mode.value !== plan.dataset.currentMode;
+      if (editOption.disabled) operation.value = "new";
+    }
+    const edit = operation?.value === "edit";
+    if (edit !== editing) {
+      start.value = edit ? (start.dataset.currentStart || initialStart) : initialStart;
+      customEnd = edit ? end.dataset.currentEnd || "" : "";
+      editing = edit;
+    }
+    const rolling = mode.value === "monthly";
+    const configurable = rolling || mode.value === "fixed";
+    startField.hidden = endField.hidden = !configurable;
+    start.disabled = !configurable || edit;
+    start.required = configurable && !edit;
+    start.readOnly = edit;
+    end.readOnly = rolling;
+    end.disabled = !configurable;
+    end.required = mode.value === "fixed";
+    end.value = rolling ? (edit ? end.dataset.currentEnd || "" : nextEnd(start.value, true))
+      : customEnd || nextEnd(start.value, false) || initialEnd;
+    for (const note of plan.querySelectorAll("[data-traffic-note]")) {
+      note.hidden = note.dataset.trafficNote !== mode.value;
+    }
+    if (operation) {
+      plan.querySelector("[data-traffic-edit]").hidden = !edit;
+      plan.querySelector("[data-traffic-new]").hidden = edit || !editOption;
+      submit.textContent = edit ? "保存修改" : "开启新周期";
+      const scheduled = configurable && new Date(start.value + "Z") > new Date();
+      submit.dataset.confirm = !edit && editOption
+        ? (scheduled ? "现有周期会立即结束，新周期将在所选时间开始。继续吗？" : "开启新周期后，已用量从零开始计量。继续吗？")
+        : "";
+    }
   };
-  operation.addEventListener("change", refresh);
+  operation?.addEventListener("change", refresh);
   mode.addEventListener("change", refresh);
+  start.addEventListener("input", refresh);
+  end.addEventListener("change", () => { customEnd = end.value; });
   refresh();
 });
 

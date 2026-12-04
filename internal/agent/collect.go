@@ -5,33 +5,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sing-box-control/internal/core"
+	"sing-box-control/internal/protocol"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"sing-box-control/internal/core"
-	"sing-box-control/internal/protocol"
 )
 
 type counter struct{ RX, TX uint64 }
 type checkpoint struct {
-	CoreGeneration                                    string
-	CoreCounters                                      map[string]counter
-	LastStatsAt                                       time.Time
-	StatsStartedAt                                    time.Time `json:",omitzero"`
-	Boot, Invocation, NetworkSource, NetworkInterface string
-	Network                                           counter
-	Users                                             map[string]counter
-	VNStat                                            map[string]counter
+	CoreGeneration                        string
+	CoreCounters                          map[string]counter
+	Boot, NetworkSource, NetworkInterface string
+	Network                               counter
+	VNStat                                map[string]counter
 }
 
 var ifacePattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,32}$`)
@@ -47,18 +40,11 @@ func (a *Agent) collect(ctx context.Context) error {
 	}
 	st.IPs = hostIPs()
 	var old checkpoint
-	have, err := a.DB.Get("local", "checkpoint", &old)
+	_, err := a.DB.Get("local", "checkpoint", &old)
 	if err != nil {
 		return err
 	}
 	current := old
-	st.SingBox = "未知"
-	invocation, active := a.service(ctx)
-	if active {
-		st.SingBox = "运行中"
-	} else if a.Config.BoxService != "" {
-		st.SingBox = "未确认运行"
-	}
 	var traffic []protocol.Traffic
 	if a.Config.Interface != "" {
 		if !ifacePattern.MatchString(a.Config.Interface) {
@@ -75,22 +61,11 @@ func (a *Agent) collect(ctx context.Context) error {
 			traffic = append(traffic, protocol.Traffic{Source: "net", Subject: a.Config.Interface, Gap: true})
 		}
 	}
-	st.Clash, st.Connections = a.clash(ctx)
-	st.Stats = "未配置"
-	var statsErr error
-	var counterAck protocol.CoreCounterAck
-	if a.Config.CoreSocket != "" {
-		var samples []protocol.Traffic
-		samples, counterAck, statsErr = a.collectCore(ctx, old, &current, &st)
-		traffic = append(traffic, samples...)
-	} else if a.Config.StatsAddress != "" {
-		var samples []protocol.Traffic
-		samples, statsErr = a.collectUsers(ctx, old, &current, &st, invocation, have)
-		traffic = append(traffic, samples...)
-	}
+	samples, counterAck, statsErr := a.collectCore(ctx, old, &current, &st)
+	traffic = append(traffic, samples...)
 	st.SampledAt = time.Now().UTC()
 	batchAt := st.SampledAt
-	if !st.LastStatsAt.IsZero() && statsErr == nil && (a.Config.CoreSocket != "" || a.Config.StatsAddress != "") {
+	if !st.LastStatsAt.IsZero() && statsErr == nil {
 		batchAt = st.LastStatsAt
 	}
 	ops := core.Put("local", "status", st) + core.Put("local", "checkpoint", current)
@@ -107,75 +82,6 @@ func (a *Agent) collect(ctx context.Context) error {
 		return errors.Join(err, statsErr)
 	}
 	return errors.Join(statsErr, a.acknowledgeCoreCounters(ctx, counterAck))
-}
-
-func (a *Agent) collectUsers(ctx context.Context, old checkpoint, current *checkpoint, status *protocol.Status, invocation string, have bool) ([]protocol.Traffic, error) {
-	status.LastStatsAt = old.LastStatsAt
-	sample, err := queryStats(ctx, a.Config.StatsAddress)
-	if err == nil && len(sample.Users) > 850 {
-		err = errors.New("Stats API returned too many users")
-	}
-	if err != nil {
-		status.Stats = "采集异常"
-		return []protocol.Traffic{{Source: "proxy", Gap: true}}, err
-	}
-	status.LastStatsAt, status.Stats = sample.At, "已采集"
-	readings := sample.Users
-	current.Users, current.LastStatsAt, current.StatsStartedAt = readings, sample.At, sample.StartedAt
-	restarted := invocation != "" && old.Invocation != "" && invocation != old.Invocation
-	if !sample.StartedAt.IsZero() && !old.StatsStartedAt.IsZero() {
-		// A systemd poll can race a reload. Prefer the generation of the counters themselves.
-		restarted = sample.StartedAt.Sub(old.StatsStartedAt) > statsStartTolerance
-	}
-	if invocation != "" {
-		current.Invocation = invocation
-	}
-	names := make([]string, 0, len(readings))
-	for name := range readings {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	traffic := make([]protocol.Traffic, 0, len(names)+1)
-	total := protocol.Traffic{Source: "proxy"}
-	observed := map[string]bool{}
-	for _, name := range names {
-		prev, known := old.Users[name]
-		change, gap := userDelta(prev, readings[name], have && known, restarted)
-		total.RX += change.RX
-		total.TX += change.TX
-		total.Gap = total.Gap || gap
-		id, explicit := a.Config.StatsUsers[name]
-		if !explicit && userID.MatchString(name) {
-			id = name
-		}
-		if id == "" {
-			status.Stats = "存在未映射用户"
-			continue
-		}
-		if !observed[id] {
-			observed[id] = true
-			status.StatsUsers = append(status.StatsUsers, id)
-		}
-		traffic = append(traffic, protocol.Traffic{Source: "user", Subject: id, RX: change.RX, TX: change.TX, Gap: gap})
-	}
-	return append(traffic, total), nil
-}
-
-func userDelta(old, current counter, known, restarted bool) (counter, bool) {
-	if restarted {
-		return current, true
-	}
-	if !known {
-		return counter{}, true
-	}
-	rx, tx := current.RX, current.TX
-	if rx >= old.RX {
-		rx -= old.RX
-	}
-	if tx >= old.TX {
-		tx -= old.TX
-	}
-	return counter{rx, tx}, current.RX < old.RX || current.TX < old.TX
 }
 
 func localHourlySQL(now time.Time, samples []protocol.Traffic) string {
@@ -217,29 +123,6 @@ func delta(old, new counter, reset bool) (counter, bool) {
 		return counter{}, true
 	}
 	return counter{new.RX - old.RX, new.TX - old.TX}, false
-}
-
-func (a *Agent) service(ctx context.Context) (string, bool) {
-	if a.Config.BoxService == "" {
-		return "", false
-	}
-	c, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	b, err := exec.CommandContext(c, "systemctl", "show", "--property=ActiveState,InvocationID", "--", a.Config.BoxService).Output()
-	if err != nil {
-		return "", false
-	}
-	var invocation string
-	active := false
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(line, "InvocationID=") {
-			invocation = strings.TrimPrefix(line, "InvocationID=")
-		}
-		if line == "ActiveState=active" {
-			active = true
-		}
-	}
-	return invocation, active
 }
 
 func (a *Agent) network(ctx context.Context, old checkpoint, current *checkpoint, now time.Time) ([]protocol.Traffic, counter, string) {
@@ -351,44 +234,6 @@ func vnstat(ctx context.Context, binary, name string, now time.Time) ([]protocol
 		}
 	}
 	return out, nil
-}
-
-func (a *Agent) clash(ctx context.Context) (string, int) {
-	if a.Config.ClashURL == "" {
-		return "未配置", 0
-	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	r, err := http.NewRequestWithContext(ctx, "GET", core.URL(a.Config.ClashURL, "/connections"), nil)
-	if err != nil {
-		return "不可用", 0
-	}
-	if a.Config.ClashSecretFile != "" {
-		secret, err := core.ReadSecret(a.Config.ClashSecretFile)
-		if err != nil {
-			return "不可用", 0
-		}
-		r.Header.Set("Authorization", "Bearer "+secret)
-	}
-	// Keep the management origin's private CA configuration out of local adapter traffic.
-	client, err := core.Client("")
-	if err != nil {
-		return "不可用", 0
-	}
-	defer client.CloseIdleConnections()
-	resp, err := client.Do(r)
-	if err != nil {
-		return "不可用", 0
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return "不可用", 0
-	}
-	var detail struct{ Connections []json.RawMessage }
-	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&detail) != nil {
-		return "不可用", 0
-	}
-	return "已连接", len(detail.Connections)
 }
 
 func hostIPs() []string {

@@ -44,16 +44,13 @@ func (s *Server) downloadRejectedBatch(w http.ResponseWriter, r *http.Request) {
 	core.JSON(w, item.Batch)
 }
 
-func (s *Server) loadRejectedBatches(view *pageView, m Model, node string) error {
+func (s *Server) loadRejectedBatches(view *pageView, m Model) error {
 	query := `SELECT key Key, json_extract(value,'$.Node') Node, json_extract(value,'$.Batch.ID') BatchID,
 		json_extract(value,'$.Batch.At') At, json_extract(value,'$.Reason') Reason,
 		json_extract(value,'$.Resolution') Resolution, json_extract(value,'$.ResolvedAt') ResolvedAt,
 		COALESCE(json_extract(value,'$.ResolvedBy'),'') ResolvedBy,
 		count(*) OVER (PARTITION BY json_extract(value,'$.Resolution')='') Count
 		FROM records WHERE bucket='rejected_report'`
-	if node != "" {
-		query += " AND json_extract(value,'$.Node')=" + core.Quote(node)
-	}
 	var pending []rejectedBatchView
 	if err := s.db.Query(query+" ORDER BY (json_extract(value,'$.Resolution')<>'') ASC, At DESC LIMIT 50;", &pending); err != nil {
 		return err

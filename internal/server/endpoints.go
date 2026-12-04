@@ -4,11 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"net/url"
+	"fmt"
 	"reflect"
 	"regexp"
-	"strconv"
-	"strings"
 
 	"sing-box-control/internal/core"
 	"sing-box-control/internal/subscription"
@@ -16,123 +14,120 @@ import (
 
 var inboundTag = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,80}$`)
 
-func endpointFromForm(form url.Values) (subscription.Endpoint, error) {
-	var e subscription.Endpoint
-	e.ID, e.Tag, e.Protocol = form.Get("endpoint"), strings.TrimSpace(form.Get("tag")), form.Get("protocol")
-	host, ok := subscription.Address(form.Get("host"))
-	port, err := strconv.ParseUint(form.Get("port"), 10, 16)
-	tlsName, tlsOK := subscription.Address(form.Get("tls_name"))
-	if !ok || err != nil || port == 0 || !tlsOK || !inboundTag.MatchString(e.Tag) {
-		return e, errors.New("请填写有效的入站标签、地址、端口和 TLS 名称")
+const maxNodeEndpoints = 32
+
+func (s *Server) loadSubscriptionEndpoints() error {
+	if s.config.SubscriptionEndpointsFile == "" {
+		return nil
 	}
-	e.Server, e.Port, e.TLS.ServerName = host, uint16(port), tlsName
-	e.Published = form.Get("published") == "on"
-	switch e.Protocol {
-	case "vless":
-		e.Flow = form.Get("flow")
-		if e.Flow != "" && e.Flow != "xtls-rprx-vision" {
-			return e, errors.New("无效 VLESS flow")
-		}
-		public, short := form.Get("reality_key"), form.Get("reality_short_id")
-		if public != "" {
-			key, err := base64.RawURLEncoding.DecodeString(public)
-			_, hexErr := hex.DecodeString(short)
-			if err != nil || len(key) != 32 || hexErr != nil || len(short) > 16 {
-				return e, errors.New("Reality 参数无效")
-			}
-			e.TLS.Reality = &subscription.Reality{PublicKey: public, ShortID: short}
-		} else if short != "" {
-			return e, errors.New("请同时填写 Reality 公钥")
-		}
-	case "hysteria2":
-		if secret := form.Get("obfs_password"); secret != "" {
-			if len(secret) < 4 || len(secret) > 256 {
-				return e, errors.New("混淆密码过长")
-			}
-			e.Obfs = &subscription.Obfuscation{Type: "salamander", Password: secret}
-		}
-	case "anytls":
-	default:
-		return e, errors.New("不支持的协议")
+	var definitions map[string][]subscription.Endpoint
+	if err := core.Load(s.config.SubscriptionEndpointsFile, &definitions); err != nil {
+		return fmt.Errorf("读取订阅入口配置: %w", err)
 	}
-	return e, nil
+	m, err := model(s.db)
+	if err != nil {
+		return err
+	}
+	changed := false
+	for id, entries := range definitions {
+		node, ok := m.Nodes[id]
+		if !ok {
+			return fmt.Errorf("订阅入口配置引用了未知节点 %q", id)
+		}
+		if len(entries) > maxNodeEndpoints {
+			return fmt.Errorf("节点 %s 的订阅入口超过上限", id)
+		}
+		if err := s.prepareEndpoints(node, entries); err != nil {
+			return fmt.Errorf("节点 %s 的订阅入口配置无效: %w", id, err)
+		}
+		if !reflect.DeepEqual(node.Endpoints, entries) {
+			node.Endpoints = entries
+			m.Nodes[id] = node
+			m.log("从主机配置更新订阅入口 " + node.DisplayName())
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return s.db.Write(modelSQL(m))
 }
 
-func (s *Server) saveEndpoint(m *Model, n *Node, form url.Values, act string) error {
-	id := form.Get("endpoint")
-	index := -1
-	for i, e := range n.Endpoints {
-		if e.ID == id {
-			index = i
-			break
-		}
+func (s *Server) prepareEndpoints(node Node, entries []subscription.Endpoint) error {
+	existing := make(map[string]subscription.Endpoint, len(node.Endpoints))
+	for _, entry := range node.Endpoints {
+		existing[entry.Tag] = entry
 	}
-	if id != "" && index < 0 {
-		return errors.New("协议节点不存在")
-	}
-	if act == "endpoint-remove" {
-		if index < 0 {
-			return errors.New("协议节点不存在")
-		}
-		n.Endpoints = append(n.Endpoints[:index], n.Endpoints[index+1:]...)
-	} else {
-		e, err := endpointFromForm(form)
-		if err != nil {
+	seen := make(map[string]bool, len(entries))
+	for i := range entries {
+		entry := &entries[i]
+		if err := validateEndpoint(entry); err != nil {
 			return err
 		}
-		if e.Obfs != nil {
-			encrypted, err := s.sealCredential(e.Obfs.Password)
-			if err != nil {
+		if seen[entry.Tag] {
+			return errors.New("同一主机的入站标签不能重复")
+		}
+		seen[entry.Tag] = true
+		old := existing[entry.Tag]
+		entry.ID = old.ID
+		if entry.ID == "" {
+			entry.ID = core.UUID()
+		}
+		if entry.Obfs != nil {
+			if err := s.sealEndpointObfuscation(entry, old); err != nil {
 				return err
 			}
-			e.Obfs.Password = encrypted
-		} else if index >= 0 && e.Protocol == "hysteria2" && form.Get("clear_obfs") != "on" {
-			e.Obfs = n.Endpoints[index].Obfs
-		}
-		for _, other := range n.Endpoints {
-			if other.ID != id && other.Tag == e.Tag {
-				return errors.New("同一主机的入站标签不能重复")
-			}
-		}
-		if index < 0 {
-			if len(n.Endpoints) >= 32 {
-				return errors.New("该主机的协议节点数量已达上限")
-			}
-			e.ID = core.UUID()
-			n.Endpoints = append(n.Endpoints, e)
-		} else {
-			old := n.Endpoints[index]
-			if old.Tag != e.Tag || old.Protocol != e.Protocol || old.Server != e.Server || old.Port != e.Port || old.Flow != e.Flow || !reflect.DeepEqual(old.TLS, e.TLS) || !reflect.DeepEqual(old.Obfs, e.Obfs) {
-				for id, u := range m.Users {
-					delete(u.Confirmed, e.ID)
-					m.Users[id] = u
-				}
-			}
-			n.Endpoints[index] = e
 		}
 	}
-	m.Revision++
-	n.DesiredRevision = m.Revision
-	m.log("更新主机协议节点 " + n.Name)
 	return nil
 }
 
-func (s *Server) confirmEndpoint(m Model, u *User, id string) error {
-	for _, host := range u.Nodes {
-		n := m.Nodes[host]
-		for _, e := range n.Endpoints {
-			if e.ID != id {
-				continue
+func (s *Server) sealEndpointObfuscation(entry *subscription.Endpoint, old subscription.Endpoint) error {
+	if old.Obfs != nil && old.Obfs.Type == entry.Obfs.Type {
+		raw, err := decode(old.Obfs.Password)
+		if err == nil {
+			plain, err := openCredential(raw, s.encryptionKey)
+			if err == nil && string(plain) == entry.Obfs.Password {
+				entry.Obfs.Password = old.Obfs.Password
+				return nil
 			}
-			if n.Revoked || !n.MonitoringOnly {
-				return errors.New("仅可人工确认在线配置为只监控的主机")
-			}
-			if u.Confirmed == nil {
-				u.Confirmed = map[string]uint64{}
-			}
-			u.Confirmed[id] = u.CredentialRevision
-			return nil
 		}
 	}
-	return errors.New("协议节点未分配给该用户")
+	sealed, err := s.sealCredential(entry.Obfs.Password)
+	if err != nil {
+		return err
+	}
+	entry.Obfs.Password = sealed
+	return nil
+}
+
+func validateEndpoint(e *subscription.Endpoint) error {
+	host, hostOK := subscription.Address(e.Server)
+	tlsName, tlsOK := subscription.Address(e.TLS.ServerName)
+	if !hostOK || !tlsOK || e.Port == 0 || !inboundTag.MatchString(e.Tag) {
+		return errors.New("请配置有效的入站标签、地址、端口和 TLS 名称")
+	}
+	if e.ID != "" || e.UUID != "" || e.Password != "" {
+		return errors.New("订阅入口由系统分配 ID，用户认证应在用户页面管理")
+	}
+	e.Server, e.TLS.ServerName = host, tlsName
+	if e.Flow != "" && (e.Protocol != "vless" || e.Flow != "xtls-rprx-vision") {
+		return errors.New("无效 VLESS flow")
+	}
+	if reality := e.TLS.Reality; reality != nil {
+		key, err := base64.RawURLEncoding.DecodeString(reality.PublicKey)
+		_, shortErr := hex.DecodeString(reality.ShortID)
+		if e.Protocol != "vless" || err != nil || len(key) != 32 || shortErr != nil || len(reality.ShortID) > 16 {
+			return errors.New("Reality 参数无效")
+		}
+	}
+	if obfs := e.Obfs; obfs != nil && (e.Protocol != "hysteria2" || obfs.Type != "salamander" || len(obfs.Password) < 4 || len(obfs.Password) > 256) {
+		return errors.New("Hysteria2 混淆参数无效")
+	}
+	switch e.Protocol {
+	case "vless", "hysteria2", "anytls":
+		return nil
+	default:
+		return errors.New("不支持的协议")
+	}
 }

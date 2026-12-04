@@ -35,21 +35,21 @@ type Status struct {
 	Hostname string
 	IPs      []string
 
-	StatsUsers                                             []string
-	LastStatsAt                                            time.Time
-	SampleInterval                                         int
-	Name, Version, SingBox, Clash, Stats, Interface, Apply string
-	CoreVersion                                            string
-	CorePorts                                              map[string]uint16
-	Connections                                            int
-	Pending                                                int
-	SampledAt                                              time.Time
+	StatsUsers                                      []string
+	LastStatsAt                                     time.Time
+	SampleInterval                                  int
+	Name, Version, SingBox, Stats, Interface, Apply string
+	Clash                                           string `json:",omitempty"` // Accepted from older Agents during upgrades.
+	CoreVersion                                     string
+	CorePorts                                       map[string]uint16
+	Connections                                     int
+	Pending                                         int
+	SampledAt                                       time.Time
 }
 type Report struct {
 	CoreRunning     bool
 	CoreStopped     bool
 	AppliedInbounds map[string]string
-	MonitoringOnly  bool
 	Status          Status
 	Interval        int
 	Applied         uint64

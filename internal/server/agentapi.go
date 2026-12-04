@@ -99,7 +99,6 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		n.ReportIP = remote(r)
 		n.Applied = req.Applied
 		n.AppliedInbounds = req.AppliedInbounds
-		n.MonitoringOnly = req.MonitoringOnly
 		n.CoreRunning, n.CoreStopped = req.CoreRunning, req.CoreStopped
 		if n.Removing && req.CoreStopped && req.Applied == n.DesiredRevision && req.Status.Pending <= len(req.Batches) {
 			n.Removing, n.Archived, n.Revoked = false, true, true
@@ -199,7 +198,7 @@ const stampKey = "2006-01-02T15:04:05.000000000Z"
 func (s *Server) commitReport(m Model, n Node, req protocol.Report) (protocol.Sync, error) {
 	resp := protocol.Sync{}
 	var sql strings.Builder
-	if !req.MonitoringOnly && req.Applied > n.DesiredRevision {
+	if req.Applied > n.DesiredRevision {
 		return resp, errors.New("node revision is ahead")
 	}
 	now := time.Now().UTC()
@@ -231,7 +230,7 @@ func (s *Server) commitReport(m Model, n Node, req protocol.Report) (protocol.Sy
 	if err := s.reconcileQuotaBlocks(&m, finished); err != nil {
 		return protocol.Sync{}, err
 	}
-	if !n.Archived && !req.MonitoringOnly && (req.Applied != m.Nodes[n.ID].DesiredRevision || n.StopRequested || !req.CoreRunning) {
+	if !n.Archived && (req.Applied != m.Nodes[n.ID].DesiredRevision || n.StopRequested || !req.CoreRunning) {
 		desired, err := s.desired(m, n.ID)
 		if err != nil {
 			return protocol.Sync{}, err

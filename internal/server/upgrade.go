@@ -2,11 +2,58 @@ package server
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"sing-box-control/internal/core"
 	"sing-box-control/internal/protocol"
 )
+
+func (s *Server) migrateQuotaSchedules(now time.Time) error {
+	const marker = "rolling-monthly-quota-v1"
+	done, err := s.db.Get("settings", marker, new(bool))
+	if err != nil || done {
+		return err
+	}
+	m, err := model(s.db)
+	if err != nil {
+		return err
+	}
+	periods, err := s.latestQuotaPeriods()
+	if err != nil {
+		return err
+	}
+	var sql strings.Builder
+	for id, user := range m.Users {
+		if user.TrafficPlan == nil {
+			continue
+		}
+		p, current := user.Plan(), periods[id]
+		switch {
+		case p.Mode == quotaMonthly && p.Start == nil:
+			p.Mode = quotaCalendar
+			if current.UserID != "" {
+				fmt.Fprintf(&sql, "UPDATE user_quota_periods SET mode=%s WHERE user_id=%s AND start_at=%d;\n",
+					core.Quote(p.Mode), core.Quote(id), current.StartAt)
+			}
+		case p.Mode == quotaFixed && p.AutoRenew:
+			// Honor the already promised expiry, then renew monthly from that cutoff.
+			start, _ := p.window(now)
+			if current.EndAt != nil {
+				start = time.Unix(*current.EndAt, 0).UTC()
+			}
+			p.Mode, p.Start, p.End = quotaMonthly, &start, nil
+		case p.Mode == quotaFixed && p.End == nil:
+			_, end := p.window(now)
+			p.End = &end
+		}
+		p.Months, p.AutoRenew = 0, false
+		user.TrafficPlan = &p
+		m.Users[id] = user
+	}
+	return s.db.Write(sql.String() + modelSQL(m) + core.Put("settings", marker, true))
+}
 
 // ImportSettings upgrades a restored v2 state while resetting all historical usage.
 func ImportSettings(db core.Store) error {
@@ -36,7 +83,6 @@ func ImportSettings(db core.Store) error {
 			u.TrafficPlan = &trafficPlan{Mode: quotaMonthly}
 		}
 		u.ActiveCycle = 0
-		u.Confirmed = nil
 		u.QuotaBlocked, u.QuotaBlockReason = false, ""
 		m.Users[id] = u
 	}

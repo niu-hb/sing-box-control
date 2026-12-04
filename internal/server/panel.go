@@ -23,16 +23,16 @@ type nodeView struct {
 	RX, TX uint64
 }
 type userView struct {
-	Traffic                                  []trafficHour
-	QuotaPeriods                             []quotaPeriod
-	SubscriptionURL                          string
-	StatsAvailable                           bool
-	StatsStatus                              string
-	StatsIssues                              []userStatsIssue
-	StatsReady                               int
-	EndpointStates                           []endpointState
-	Ready                                    bool
-	QuotaPending, QuotaMonitor, QuotaManaged int
+	Traffic                    []trafficHour
+	QuotaPeriods               []quotaPeriod
+	SubscriptionURL            string
+	StatsAvailable             bool
+	StatsStatus                string
+	StatsIssues                []userStatsIssue
+	StatsReady                 int
+	EndpointStates             []endpointState
+	Ready                      bool
+	QuotaPending, QuotaManaged int
 	User
 	RX, TX uint64
 }
@@ -44,7 +44,6 @@ type pageView struct {
 	RejectedBatches                                       []rejectedBatchView
 	PendingBatches                                        int
 	RulePreview                                           []policyOutput
-	EmptyEndpoint                                         subscription.Endpoint
 	Page                                                  panelPage
 	Navigation                                            []panelPage
 	UserHistory                                           []uint64
@@ -52,7 +51,9 @@ type pageView struct {
 	NetTotal, ProxyTotal                                  [2]uint64
 	UserCount                                             int
 	ShowArchived                                          bool
-	Selected, SelectedEndpoint, Period                    string
+	Selected, Period                                      string
+	QuotaDefaultStart, QuotaDefaultEnd, DefaultQuotaLabel string
+	NewUserPlan                                           trafficPlan
 	RuleHistory                                           []uint64
 	PendingNodes                                          int
 	PanelURL                                              string
@@ -174,25 +175,24 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 	var secret, extra string
 	id := form.Get("id")
 	switch act {
-	case "node-create", "node-ticket", "node-revoke", "node-save", "node-archive", "node-restore", "node-start", "node-stop", "endpoint-save", "endpoint-remove":
+	case "node-create", "node-ticket", "node-save", "node-archive", "node-restore", "node-start", "node-stop":
 		secret, err = s.updateNode(&m, id, form, act)
 	case "batch-ignore", "batch-retry":
 		return "流量档案已处理", "", s.resolveBatch(m, form, act, operator)
-	case "user-save", "user-traffic-plan", "user-quota-reset", "user-toggle", "user-subscription", "user-rotate", "user-credential", "user-disable-subscription", "user-confirm", "user-import-subscription", "user-archive", "user-restore":
+	case "user-save", "user-traffic-plan", "user-toggle", "user-subscription", "user-rotate", "user-credential", "user-disable-subscription", "user-import-subscription", "user-archive", "user-restore":
 		now := time.Now().UTC()
 		if act == "user-traffic-plan" {
 			if err := s.refreshQuotaPeriods(m, now); err != nil {
 				return "", "", errors.New("暂时无法读取当前配额周期")
 			}
 		}
-		before := m.Users[id]
-		secret, err = s.updateUser(&m, id, form, act)
-		if err == nil && (act == "user-traffic-plan" || act == "user-quota-reset") {
+		secret, err = s.updateUser(&m, id, form, act, now)
+		if err == nil && act == "user-traffic-plan" {
 			user := m.Users[id]
-			if form.Get("traffic_operation") == "edit" && act == "user-traffic-plan" {
+			if form.Get("traffic_operation") == "edit" {
 				extra, err = s.editCurrentQuota(&user, form, now)
 			} else {
-				extra, err = s.quotaEditSQL(before, user, now, act == "user-quota-reset" || form.Get("traffic_operation") == "new")
+				extra, err = s.openQuotaPeriod(user, now)
 			}
 			m.Users[id] = user
 		}
@@ -212,7 +212,7 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 	if err = s.db.Write(modelSQL(m) + extra); err != nil {
 		return "", "", errors.New("保存失败")
 	}
-	if act == "user-save" || act == "user-traffic-plan" || act == "user-quota-reset" || act == "user-restore" {
+	if act == "user-save" || act == "user-traffic-plan" || act == "user-restore" {
 		now := time.Now().UTC()
 		if err := s.refreshQuotaPeriods(m, now); err != nil {
 			return "", "", errors.New("已保存，流量周期将在后台重试更新")
@@ -271,14 +271,6 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 			n.TicketHash = ""
 		}
 		m.log("更新节点运行目标 " + n.DisplayName() + " · " + act)
-	case "node-revoke":
-		n.Revoked = true
-		n.TokenHash, n.PendingHash, n.TicketHash = "", "", ""
-		if n.Archived {
-			m.log("归档节点 " + n.DisplayName())
-		} else {
-			m.log("吊销节点凭证 " + n.DisplayName())
-		}
 	case "node-save":
 		name := strings.TrimSpace(form.Get("name"))
 		if len(name) > 120 {
@@ -286,10 +278,6 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 		}
 		n.Name, n.Drained = name, form.Get("drained") == "on"
 		m.log("更新节点 " + name)
-	case "endpoint-save", "endpoint-remove":
-		if err := s.saveEndpoint(m, &n, form, act); err != nil {
-			return "", err
-		}
 	}
 	m.Nodes[id] = n
 	if act == "node-create" {

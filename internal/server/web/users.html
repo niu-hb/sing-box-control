@@ -1,9 +1,18 @@
 {{define "users"}}
-<section id="users"><div class="section-head"><h1>用户</h1>
-<nav class="selection-tabs" aria-label="用户范围"><a href="{{.Base}}users"{{if not .ShowArchived}} aria-current="true"{{end}}>当前用户</a><a href="?archived=1"{{if .ShowArchived}} aria-current="true"{{end}}>已归档</a></nav></div>
+<section id="users">
+<nav class="selection-tabs" aria-label="用户范围"><a href="{{.Base}}users"{{if not .ShowArchived}} aria-current="true"{{end}}>当前用户</a><a href="?archived=1"{{if .ShowArchived}} aria-current="true"{{end}}>已归档</a></nav>
 <div class="card">{{if not .ShowArchived}}<div class="user-list-tools">
-<details><summary>添加用户</summary><form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>用户名称<input name="name" required maxlength="60"></label><fieldset><legend>分配节点</legend><div class="checks">{{range .Nodes}}<label class="check"><input type="checkbox" name="nodes" value="{{.ID}}">{{.DisplayName}}</label>{{else}}<span>暂无节点</span>{{end}}</div></fieldset><button class="primary" name="action" value="user-save">添加用户</button></form></details>
+<details><summary>添加用户</summary><form class="user-quota-form" method="post" action="{{.Base}}action" data-traffic-plan><input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="user-quota-fields">
+{{template "quota-mode-field" "calendar"}}
+<label data-traffic-start hidden>开始时间（UTC）<input name="traffic_start" type="datetime-local" value="{{.QuotaDefaultStart}}" disabled></label>
+<label data-traffic-end hidden>结束时间（UTC）<input name="traffic_end" type="datetime-local" value="{{.QuotaDefaultEnd}}" disabled></label>
+{{template "quota-amount-field" .NewUserPlan}}
+<label>用户名称<input name="name" required maxlength="60"></label>
+</div>
+{{template "quota-mode-notes"}}
+<p class="subtext">留空使用默认配额（{{.DefaultQuotaLabel}}），填 0 表示不限量。</p>
+<fieldset><legend>分配节点</legend><div class="checks">{{range .Nodes}}<label class="check"><input type="checkbox" name="nodes" value="{{.ID}}">{{.DisplayName}}</label>{{else}}<span>暂无节点</span>{{end}}</div></fieldset><div><button class="primary" name="action" value="user-save">添加用户</button></div></form></details>
 {{if .UserHistory}}<details><summary>恢复历史用户分配</summary><form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>历史用户配置<select name="revision" required><option value="">选择版本</option>{{range .UserHistory}}<option value="{{.}}">版本 {{.}}</option>{{end}}</select></label><button name="action" value="users-revert" data-confirm="会用历史启用状态和节点分配生成新版本，并继续沿用当前凭据。继续吗？">恢复</button></form></details>{{end}}
 </div>{{end}}<div class="scroll"><table><thead><tr><th>用户</th><th>状态</th><th>订阅</th><th>流量</th></tr></thead><tbody>
 {{range .Users}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.Name}}</a></th><td>{{if .Archived}}已归档{{else if not .Enabled}}管理员停用{{else if .QuotaBlocked}}{{.QuotaBlockLabel}}{{else}}启用{{end}}</td><td>{{if .SubscriptionHash}}启用{{else}}未签发或已停用{{end}}</td><td>{{if or .StatsAvailable .RX .TX}}{{bytes .RX}} ↓ · {{bytes .TX}} ↑{{end}}{{if .StatsStatus}}<small class="user-stats-note">{{.StatsStatus}}</small>{{end}}</td></tr>
@@ -25,7 +34,7 @@
 <button name="action" value="user-subscription" {{if not .Ready}}disabled{{end}}>{{if .SubscriptionHash}}重签订阅{{else}}生成订阅{{end}}</button>
 {{if .SubscriptionHash}}<button name="action" value="user-disable-subscription" data-confirm="旧链接会立即失效。继续吗？">停用订阅</button>{{end}}
 <button name="action" value="user-rotate" class="danger" data-confirm="旧订阅立即失效。确认新凭据在节点应用后，再生成链接。继续吗？">轮换凭据</button>
-<button name="action" value="user-archive" class="danger" data-confirm="归档会停用用户并撤销订阅。托管节点将在同步后应用，监控节点需在本机移除凭据。继续吗？">归档用户</button>
+<button name="action" value="user-archive" class="danger" data-confirm="归档会停用用户并撤销订阅。节点将在同步后撤销凭据。继续吗？">归档用户</button>
 </form>
 {{if .SubscriptionURL}}<div class="subscription-block" data-subscription>
 <div class="subscription-actions">
@@ -39,9 +48,7 @@
 <div class="endpoint-list">
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <select name="protocol" aria-label="接入凭据协议"><option value="vless">VLESS UUID</option><option value="hysteria2">Hysteria2 密码</option><option value="anytls">AnyTLS 密码</option></select><button name="action" value="user-credential">显示凭据</button></form>
-{{range .EndpointStates}}<form class="inline" method="post" action="{{$.Base}}action">
-<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$user.ID}}"><input type="hidden" name="endpoint" value="{{.ID}}">
-<span>{{.Label}} · {{.State}}</span>{{if .ManuallyConfirmable}}<button name="action" value="user-confirm" data-confirm="已在节点上验证当前凭据可用？">确认本机已生效</button>{{end}}</form>{{end}}
+{{range .EndpointStates}}<p>{{.Label}} · {{.State}}</p>{{end}}
 </div>{{end}}</div>
 {{if not .Archived}}<div class="card record-card">
 <h2>流量配额</h2>
@@ -55,10 +62,11 @@
 {{if .StatsNodeCount}}<p>节点采集正常 {{.StatsReady}} / {{.StatsNodeCount}}</p>{{else}}<p>暂无统计节点</p>{{end}}
 {{if .StatsIssues}}<ul>{{range .StatsIssues}}<li>{{.Node}} · {{.State}}</li>{{end}}</ul>{{end}}
 </div>
-{{if .QuotaBlocked}}<p class="notice">{{.QuotaBlockLabel}}{{if .QuotaPending}} · {{.QuotaPending}} 个托管节点待应用{{else if .QuotaManaged}} · 托管节点已同步{{end}}{{if .QuotaMonitor}} · {{.QuotaMonitor}} 个只监控节点需手动处理{{end}}</p>{{end}}
-<form class="user-quota-form" method="post" action="{{$.Base}}action" data-traffic-plan>
+{{if .QuotaBlocked}}<p class="notice">{{.QuotaBlockLabel}}{{if .QuotaPending}} · {{.QuotaPending}} 个托管节点待应用{{else if .QuotaManaged}} · 托管节点已同步{{end}}</p>{{end}}
+<form class="user-quota-form" method="post" action="{{$.Base}}action" data-traffic-plan data-current-mode="{{.Plan.Mode}}">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <div class="user-quota-fields">
+{{template "quota-mode-field" .Plan.Mode}}
 <label>操作<select name="traffic_operation">
 {{if .QuotaPeriods}}<option value="edit">修改现有周期</option>{{end}}
 <option value="new">开启新周期</option>
@@ -66,21 +74,15 @@
 {{template "quota-amount-field" .Plan}}
 {{if .QuotaPeriods}}{{$period := index .QuotaPeriods 0}}
 <input type="hidden" name="traffic_period_start" value="{{$period.StartAt}}">
-<div class="user-quota-current" data-traffic-edit><span>周期开始（UTC）</span><strong>{{$period.StartLabel}}</strong></div>
-<label data-traffic-edit>到期时间（UTC）<input name="traffic_end" type="datetime-local" step="60" value="{{$period.EndInput}}"></label>
 {{end}}
-<label data-traffic-new>有效期<select name="traffic_mode">
-<option value="monthly"{{if eq .Plan.Mode "monthly"}} selected{{end}}>每月 1 日刷新</option>
-<option value="permanent"{{if eq .Plan.Mode "permanent"}} selected{{end}}>永久</option>
-<option value="fixed"{{if eq .Plan.Mode "fixed"}} selected{{end}}>固定期限</option>
-</select></label>
-<label data-traffic-fixed>开始时间（UTC）<input name="traffic_start" type="datetime-local" step="60"></label>
-<label data-traffic-fixed>有效月数<input name="traffic_months" type="number" min="1" step="1" value="{{if .Plan.Months}}{{.Plan.Months}}{{end}}"></label>
+<label data-traffic-start hidden>开始时间（UTC）<input name="traffic_start" type="datetime-local" value="{{$.QuotaDefaultStart}}"{{if .QuotaPeriods}} data-current-start="{{(index .QuotaPeriods 0).StartInput}}"{{end}} disabled></label>
+<label data-traffic-end hidden>结束时间（UTC）<input name="traffic_end" type="datetime-local" value="{{$.QuotaDefaultEnd}}"{{if .QuotaPeriods}} data-current-end="{{(index .QuotaPeriods 0).EndInput}}"{{end}} disabled></label>
 </div>
-<p class="subtext" data-traffic-edit>保留开始时间和已用量。设定新的到期时间后，周期按固定期限执行。</p>
-<p class="subtext" data-traffic-new>旧周期保留为历史记录，新周期从零开始计量。</p>
+<p class="subtext">留空使用默认配额（{{$.DefaultQuotaLabel}}），填 0 表示不限量。</p>
+{{template "quota-mode-notes"}}
+<p class="subtext" data-traffic-edit hidden>保留开始时间和已用量。</p>
+<p class="subtext" data-traffic-new hidden>旧周期保留为历史记录，新周期从零开始计量。</p>
 <div class="user-quota-footer">
-<label class="check"><input name="traffic_auto_renew" type="checkbox"{{if .Plan.AutoRenew}} checked{{end}}>固定期限到期后自动开启下一周期</label>
 <button class="primary" name="action" value="user-traffic-plan">保存</button>
 </div></form>
 </div>{{end}}</div>
@@ -111,10 +113,23 @@
 </section>
 {{end}}
 
+{{define "quota-mode-field"}}
+<label>配额类型<select name="traffic_mode">
+<option value="calendar"{{if eq . "calendar"}} selected{{end}}>固定周期（每月 1 日）</option>
+<option value="monthly"{{if eq . "monthly"}} selected{{end}}>周期性（按开始时间）</option>
+<option value="fixed"{{if eq . "fixed"}} selected{{end}}>一次性</option>
+<option value="permanent"{{if eq . "permanent"}} selected{{end}}>永不过期</option>
+</select></label>
+{{end}}
+
+{{define "quota-mode-notes"}}
+<p class="subtext" data-traffic-note="calendar" hidden>每月 1 日 00:00（UTC）刷新。</p>
+<p class="subtext" data-traffic-note="monthly" hidden>按所选开始时间每月刷新，短月在月末刷新。</p>
+{{end}}
+
 {{define "quota-amount-field"}}
 <div class="user-quota-amount">
-<label>流量总量<input name="traffic_quota_amount" inputmode="decimal" pattern="[0-9]+([.][0-9]+)?" maxlength="42" placeholder="留空沿用全局配额" aria-describedby="quota-amount-hint" value="{{.QuotaInput}}"></label>
+<label>流量总量<input name="traffic_quota_amount" inputmode="decimal" pattern="[0-9]+([.][0-9]+)?" maxlength="42" placeholder="默认配额" value="{{.QuotaInput}}"></label>
 <label>单位<select name="traffic_quota_unit"><option value="M"{{if eq .QuotaUnit "M"}} selected{{end}}>M</option><option value="G"{{if eq .QuotaUnit "G"}} selected{{end}}>G</option></select></label>
-<small id="quota-amount-hint">0 表示不限量，1 G = 1024 M。</small>
 </div>
 {{end}}
