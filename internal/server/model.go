@@ -130,7 +130,11 @@ func (s *Server) desired(m Model, nodeID string) (*protocol.Desired, error) {
 }
 
 func (s *Server) nodeOnline(n Node, now time.Time) bool {
-	return !n.Archived && !n.Revoked && !n.StopRequested && n.CoreRunning && n.Applied > 0 && n.Interval > 0 &&
+	return !n.StopRequested && n.CoreRunning && n.Applied > 0 && s.agentOnline(n, now)
+}
+
+func (s *Server) agentOnline(n Node, now time.Time) bool {
+	return !n.Archived && !n.Revoked && n.Interval > 0 &&
 		now.Sub(n.Heartbeat) < core.Seconds(s.config.HeartbeatMisses*n.Interval)
 }
 

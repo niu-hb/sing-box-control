@@ -51,6 +51,18 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 - 连续一小时上报失败时，Agent 关闭 Core 并继续重试。恢复后先补报有效积压并取得最新授权，再启动 Core。Agent 自身退出时，Core 继续按有效授权提供代理。概览的「待处理」可查看待确认的节点移除和存档的异常流量批次。
 - `sbc-control status`、`sbc-agent status` 查询状态。服务日志使用 `journalctl -u sbc-control.service`、`journalctl -u sbc-agent.service`、`journalctl -u sbc-core.service`。
 
+## 公网入口拨测
+
+在 Control 创建专用拨测用户，分配需要检查的节点，建立有效配额并生成订阅。把用户详情地址中的 `selected` 值写到 `server.json` 的 `probe_user_id`，重启 Control。使用反代时，将 `/api/v1/probe/` 一并转发。
+
+在独立于被测节点的主机上，使用已安装的标准 sing-box 客户端运行下面的命令。私有令牌文件只填写该专用用户的订阅令牌，Linux 文件权限为 `0600`。加 `--interval 5m` 可持续拨测，省略则执行一次。私有 CA 可用 `--ca-file` 指定。
+
+```bash
+sbc-control probe --manager-url https://control.example --token-file /path/to/probe-token
+```
+
+拨测会使用订阅相同的入口参数，通过代理向 Control 发起 HTTPS 请求。节点详情显示每个协议入口的结果和耗时，超过 15 分钟的结果标为过期。拨测失败不会修改节点在线状态或订阅发布策略。升级时先更新 Control，再更新 Agent，新的 Agent 会上报精确的积压统计。
+
 ## 构建
 
 本仓库的 `go test ./...` 和 `go vet ./...` 检查 Control、Agent 和 Core 公共逻辑。Core 构建脚本 `scripts/package-sbc-core.sh` 使用仓库指定的 sing-box v1.14.7 提交及其锁定依赖，在临时上游副本内启用本仓库维护的 hooks，并构建 Linux amd64、arm64 二进制。Release 同时发布构建源码和组件包校验值。

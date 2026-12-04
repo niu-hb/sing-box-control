@@ -19,8 +19,11 @@ import (
 
 type nodeView struct {
 	Node
-	Online bool
-	RX, TX uint64
+	Online                                    bool
+	RX, TX                                    uint64
+	AgentState, CoreState, AuthorizationState string
+	ProbeSummary, BacklogAge                  string
+	PublicEndpoints                           []publicEndpointView
 }
 type userView struct {
 	Traffic                    []trafficHour
@@ -31,6 +34,7 @@ type userView struct {
 	StatsIssues                []userStatsIssue
 	StatsReady                 int
 	EndpointStates             []endpointState
+	NodeAccess                 []userNodeAccess
 	Ready                      bool
 	QuotaPending, QuotaManaged int
 	User
@@ -54,6 +58,7 @@ type pageView struct {
 	ShowArchived                                          bool
 	Selected, Period                                      string
 	QuotaDefaultStart, QuotaDefaultEnd, DefaultQuotaLabel string
+	DefaultQuotaBytes                                     uint64
 	NewUserPlan                                           trafficPlan
 	RuleHistory                                           []uint64
 	PendingNodes                                          int

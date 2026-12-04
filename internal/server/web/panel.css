@@ -47,6 +47,13 @@
 .user-access-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .75rem; }
 .user-access-heading h2, .user-access-heading .selection-tabs { margin: 0; }
 .user-access-heading > a { font-size: .86rem; }
+.access-diagnostics { padding: .75rem; margin-bottom: .85rem; border: 1px solid var(--edge); border-radius: 8px; }
+.access-diagnostics h3 { margin: 0; font-size: 1rem; }
+.access-diagnostics dl { display: grid; gap: .4rem; margin: .55rem 0 0; }
+.access-diagnostics dl > div { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: .5rem; }
+.access-diagnostics dt { color: var(--muted); }
+.access-diagnostics dd, .access-diagnostics p { margin: 0; overflow-wrap: anywhere; }
+[data-quota-impact] { color: var(--warn); }
 .user-quota-form { display: grid; gap: 1rem; }
 .user-quota-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin: 0 0 .8rem; }
 .user-quota-summary > div { padding: .55rem .7rem; border: 1px solid var(--edge); border-radius: 7px; }

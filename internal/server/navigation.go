@@ -189,13 +189,24 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
+	var snapshot probeSnapshot
+	probeEnabled := view.Page.Path == "nodes" && s.config.ProbeUserID != ""
+	var targets map[string]subscription.Endpoint
+	if probeEnabled {
+		if _, err := s.db.Get("settings", probeSnapshotKey, &snapshot); err != nil {
+			return err
+		}
+		if snapshot.UserID != s.config.ProbeUserID {
+			snapshot = probeSnapshot{}
+		}
+		if user := m.Users[s.config.ProbeUserID]; user.proxyAllowed() {
+			targets = probeEndpoints(m, user)
+		}
+	}
 	for _, node := range m.Nodes {
 		if node.Archived != (view.Page.Path == "nodes" && view.ShowArchived) {
 			continue
-		}
-		online := s.nodeOnline(node, time.Now())
-		if online {
-			view.Online++
 		}
 		if !node.Archived && !node.Revoked && node.DesiredRevision > node.Applied {
 			view.PendingNodes++
@@ -203,8 +214,15 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 		if !node.Status.LastStatsAt.IsZero() && node.Status.Stats == "已采集" && time.Since(node.Status.LastStatsAt) > core.Seconds(3*max(node.Interval, node.Status.SampleInterval, 10)) {
 			node.Status.Stats = "统计数据已过期"
 		}
-		traffic := nodes[node.ID]
-		view.Nodes = append(view.Nodes, nodeView{Node: node, Online: online, RX: traffic[0], TX: traffic[1]})
+		item := s.nodeDiagnostics(node, now)
+		if item.Online {
+			view.Online++
+		}
+		item.RX, item.TX = nodes[node.ID][0], nodes[node.ID][1]
+		if view.Page.Path == "nodes" {
+			populateProbeView(&item, probeEnabled, targets, snapshot, now)
+		}
+		view.Nodes = append(view.Nodes, item)
 	}
 	sort.Slice(view.Nodes, func(i, j int) bool { return view.Nodes[i].DisplayName() < view.Nodes[j].DisplayName() })
 
@@ -221,10 +239,10 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 			view.Selected = view.Nodes[0].ID
 		}
 	case "users":
-		now := time.Now().UTC()
 		view.QuotaDefaultStart = now.Format(quotaStartForm)
 		view.QuotaDefaultEnd = fixedPeriodEnd(now, 1).Format(quotaStartForm)
 		view.DefaultQuotaLabel = (quotaPeriod{Quota: s.periodQuota(trafficPlan{})}).QuotaLabel()
+		view.DefaultQuotaBytes = s.config.SubscriptionQuotaBytes
 		for _, user := range m.Users {
 			if user.Archived != view.ShowArchived {
 				continue

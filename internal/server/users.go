@@ -170,9 +170,10 @@ func (s *Server) userPageView(m Model, u User, traffic [2]uint64) userView {
 		if !found || n.Archived {
 			continue
 		}
+		view.NodeAccess = append(view.NodeAccess, userNodeAccess{ID: n.ID, Name: n.DisplayName(), State: s.userNodeAccess(n, u.proxyAllowed(), now)})
 		if u.QuotaBlocked && !n.Revoked {
 			view.QuotaManaged++
-			if n.Applied < n.DesiredRevision || n.Heartbeat.IsZero() {
+			if n.Applied < n.DesiredRevision || !s.agentOnline(n, now) {
 				view.QuotaPending++
 			}
 		}
@@ -188,8 +189,12 @@ func (s *Server) userPageView(m Model, u User, traffic [2]uint64) userView {
 				state.State = "节点凭证已撤销"
 			case !e.Published || n.Drained:
 				state.State = "未发布"
+			case !s.nodeOnline(n, now):
+				state.State = "节点暂未纳入订阅"
+			case n.AppliedInbounds[e.Tag] != e.Protocol:
+				state.State = "Core 未报告匹配入站"
 			case credentialReady(n, e, u):
-				state.State = "已确认"
+				state.State = "已纳入订阅"
 				view.Ready = true
 			default:
 				state.State = "等待节点应用"

@@ -49,6 +49,9 @@ func run(args []string) error {
 		fmt.Println(core.Version)
 		return nil
 	}
+	if args[0] == "probe" {
+		return probeCommand(args[1:])
+	}
 	if args[0] == "restore" {
 		return restore(args[1:])
 	}

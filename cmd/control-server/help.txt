@@ -14,6 +14,8 @@ Sing-box Control · 管理端
       查询运行状态、监听地址、面板地址及证书信息。
   check
       检查管理端配置及访问入口所需文件。
+  probe --manager-url HTTPS地址 --token-file 私有文件 [--ca-file 文件] [--sing-box 程序路径] [--interval 5m]
+      从独立观察点拨测已分配的公开入口并上报结果。默认执行一次，需要标准 sing-box 客户端。
   configure [--data-dir 目录] [--mode http|self-signed|files]
             [--listen 地址:端口] [--public-url 对外地址]
             [--certificate 证书文件] [--key 私钥文件]

@@ -161,9 +161,24 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 		req.Batches = append(req.Batches, batch)
 		keys[batch.ID] = row.Key
 	}
-	req.Status.Pending = len(rows)
-	if len(rows) == protocol.MaxBatches {
-		req.Status.Pending++
+	lastKey := ""
+	if sent := len(req.Batches); sent > 0 {
+		lastKey = rows[sent-1].Key
+	}
+	var queue []struct {
+		Count  int
+		Oldest string
+	}
+	if err := a.DB.Query("SELECT count(*) Count, COALESCE(min(CASE WHEN key>"+core.Quote(lastKey)+
+		" THEN substr(key,1,instr(key,'/')-1) END),'') Oldest FROM records WHERE bucket='outbox';", &queue); err != nil {
+		return false, err
+	}
+	req.Status.Pending, req.Status.PendingExact = queue[0].Count, true
+	if queue[0].Oldest != "" {
+		req.Status.OldestUnsent, err = time.Parse(time.RFC3339Nano, queue[0].Oldest)
+		if err != nil {
+			return false, fmt.Errorf("invalid outbox timestamp: %w", err)
+		}
 	}
 	var response protocol.Sync
 	if err = a.request(ctx, "sync", id.Token, req, &response); err != nil {

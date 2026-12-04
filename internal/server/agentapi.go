@@ -145,7 +145,8 @@ func validReport(r protocol.Report) bool {
 			return false
 		}
 	}
-	if r.Interval < 1 || r.Interval > 3600 || len(r.Batches) > protocol.MaxBatches {
+	if r.Interval < 1 || r.Interval > 3600 || len(r.Batches) > protocol.MaxBatches ||
+		r.Status.Pending < 0 || (r.Status.PendingExact && r.Status.Pending < len(r.Batches)) {
 		return false
 	}
 	for _, b := range r.Batches {
@@ -215,6 +216,8 @@ func (s *Server) commitReport(m Model, n Node, req protocol.Report) (protocol.Sy
 		sql.WriteString(trafficBatchSQL(m, n.ID, b, now))
 		resp.Accepted = append(resp.Accepted, b.ID)
 	}
+	n.Status.Pending = max(0, req.Status.Pending-len(resp.Accepted)-len(resp.Archived))
+	m.Nodes[n.ID] = n
 	sql.WriteString(modelSQL(m))
 	if err := s.db.Write(sql.String()); err != nil {
 		return protocol.Sync{}, err

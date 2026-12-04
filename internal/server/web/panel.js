@@ -43,6 +43,9 @@ document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
   const currentMode = plan.dataset.currentMode;
   const editOption = operation?.querySelector('[value="edit"]');
   const submit = plan.querySelector("button[name=action]");
+  const quotaPreview = plan.querySelector("[data-quota-preview]");
+  const amount = plan.querySelector("[name=traffic_quota_amount]");
+  const unit = plan.querySelector("[name=traffic_quota_unit]");
   let editing;
   let customEnd = "";
   const shiftMonths = (anchor, months) => {
@@ -64,6 +67,22 @@ document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
       if (shiftMonths(date, months) <= now) months++;
     }
     return shiftMonths(date, months).toISOString().slice(0, 16);
+  };
+  const refreshQuotaPreview = () => {
+    if (!quotaPreview) return;
+    quotaPreview.hidden = operation.value !== "edit";
+    const raw = amount.value.trim();
+    let limit = BigInt(quotaPreview.dataset.defaultQuota);
+    if (raw && /^[0-9]+(?:\.[0-9]+)?$/.test(raw) && raw.length <= amount.maxLength) {
+      const [whole, fraction = ""] = raw.split(".");
+      const scale = 10n ** BigInt(fraction.length);
+      const factor = unit.value === "G" ? 1073741824n : 1048576n;
+      limit = (BigInt(whole + fraction) * factor + scale / 2n) / scale;
+    } else if (raw) {
+      limit = 0n;
+    }
+    const used = BigInt(quotaPreview.dataset.rx) + BigInt(quotaPreview.dataset.tx);
+    quotaPreview.querySelector("[data-quota-impact]").hidden = limit === 0n || used < limit;
   };
   const refresh = () => {
     const edit = operation?.value === "edit";
@@ -107,11 +126,14 @@ document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
         ? (scheduled ? "现有周期会立即结束，新周期将在所选时间开始。继续吗？" : "开启新周期后，已用量从零开始计量。继续吗？")
         : "";
     }
+    refreshQuotaPreview();
   };
   operation?.addEventListener("change", refresh);
   mode.addEventListener("change", refresh);
   start.addEventListener("input", refresh);
   end.addEventListener("change", () => { customEnd = end.value; });
+  amount.addEventListener("input", refreshQuotaPreview);
+  unit.addEventListener("change", refreshQuotaPreview);
   refresh();
 });
 

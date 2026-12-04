@@ -8,7 +8,7 @@
 <div><dt><code>listen</code> 与 <code>public_url</code></dt><dd>前者是管理端实际监听地址，后者用于生成订阅及规则集链接。由反向代理终止 HTTPS 时，可让管理端用 HTTP 监听回环地址，对外地址填写客户端实际访问的 HTTPS 地址。</dd></div>
 <div><dt><code>trusted_proxies</code></dt><dd>填写代理连接管理端时使用的 IP 网段。由代理覆盖 <code>X-Forwarded-Proto</code>，让管理端识别外部 HTTPS。</dd></div>
 <div><dt><code>mode</code> 与 <code>certificate_roots</code></dt><dd>管理端直接使用证书文件提供 HTTPS 时，选择 <code>files</code>，并将证书和私钥所在目录列入 <code>certificate_roots</code>。通过页面下载的文件是公开证书。</dd></div>
-<div><dt><code>panel_path</code> 与 <code>subscription_path</code></dt><dd>控制面板和订阅的前缀。反代还需转发 <code>/api/v1/agent/</code>、<code>/rulesets/</code> 及 <code>/assets/error.css</code>。修改订阅前缀后更新客户端地址，原令牌可继续使用。</dd></div>
+<div><dt><code>panel_path</code> 与 <code>subscription_path</code></dt><dd>控制面板和订阅的前缀。反代还需转发 <code>/api/v1/agent/</code>、<code>/rulesets/</code> 及 <code>/assets/error.css</code>。启用公网拨测时还需转发 <code>/api/v1/probe/</code>。修改订阅前缀后更新客户端地址，原令牌可继续使用。</dd></div>
 </dl>
 </article>
 <article class="card tools">
@@ -26,7 +26,7 @@
 <dl>
 <div><dt><code>interface</code> 与 <code>vnstat</code></dt><dd>指定要统计的网卡及 vnStat 命令。管理端按节点保存 vnStat 快照再合计。未使用 vnStat 时，Agent 从 Linux 网卡计数器计算增量。</dd></div>
 <div><dt>用户流量</dt><dd>sbc-core 按用户累计字节数，Agent 上报采样增量，Control 按采样结束时间归属周期。异常批次可从概览的「待处理」进入查看。</dd></div>
-<div><dt>上报前待传</dt><dd>最近一次上报发出前，Agent 本地队列中的流量批次数，包含该次请求正在发送的批次。</dd></div>
+<div><dt>待传流量与公网拨测</dt><dd>待传显示上次上报确认后仍在队列中的流量批次数。公网拨测由独立主机通过实际代理连接发起，结果按节点协议入口展示。</dd></div>
 <div><dt><code>singbox_sample_interval</code> 与 <code>report_interval</code></dt><dd>分别设置采样和上报间隔，默认 10 秒和 30 秒。断线期间已采集的数据会在恢复后补报。</dd></div>
 </dl>
 </article>

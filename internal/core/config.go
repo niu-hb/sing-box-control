@@ -27,6 +27,7 @@ type Transport struct {
 }
 
 type ServerConfig struct {
+	ProbeUserID               string    `json:"probe_user_id,omitempty"`
 	SubscriptionEndpointsFile string    `json:"subscription_endpoints_file,omitempty"`
 	BootstrapCredentialsFile  string    `json:"bootstrap_credentials_file"`
 	SubscriptionQuotaBytes    uint64    `json:"subscription_quota_bytes"`

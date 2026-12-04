@@ -25,6 +25,14 @@
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <button name="action" value="user-restore">恢复用户</button></form>
 {{else}}
+<div class="access-diagnostics">
+<h3>接入诊断</h3>
+<dl>
+<div><dt>账号</dt><dd>{{if .Enabled}}管理员已启用{{else}}管理员已停用{{end}}</dd></div>
+<div><dt>流量配额</dt><dd>{{if .QuotaBlocked}}{{.QuotaBlockLabel}}{{else if .ActiveCycle}}可用{{else}}等待有效周期{{end}}{{with .QuotaPeriods}}{{with index . 0}} · 到期 {{.EndLabel}}{{end}}{{end}}</dd></div>
+<div><dt>节点授权</dt><dd>{{range .NodeAccess}}<p><a href="{{$.Base}}nodes?selected={{.ID}}">{{.Name}}</a> · {{.State}}</p>{{else}}暂无可用的分配节点{{end}}</dd></div>
+</dl>
+</div>
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <label>用户名称<input name="name" value="{{.Name}}" required></label>
 <fieldset><legend>分配节点</legend><div class="checks">{{range $.Nodes}}{{$node := .}}<label class="check"><input type="checkbox" name="nodes" value="{{.ID}}" {{range $user.Nodes}}{{if eq . $node.ID}}checked{{end}}{{end}}>{{.DisplayName}}</label>{{end}}</div></fieldset>
@@ -48,7 +56,7 @@
 <div class="endpoint-list">
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <select name="protocol" aria-label="接入凭据协议"><option value="vless">VLESS UUID</option><option value="hysteria2">Hysteria2 密码</option><option value="anytls">AnyTLS 密码</option></select><button name="action" value="user-credential">显示凭据</button></form>
-{{range .EndpointStates}}<p>{{.Label}} · {{.State}}</p>{{end}}
+{{range .EndpointStates}}<p>{{.Label}} · {{.State}}</p>{{else}}<p class="subtext">分配的节点暂无订阅入口。</p>{{end}}
 </div>{{end}}</div>
 {{if not .Archived}}<div class="card record-card">
 <h2>流量配额</h2>
@@ -92,6 +100,11 @@
 <p class="subtext">留空使用默认配额（{{$.DefaultQuotaLabel}}），填 0 表示不限量。</p>
 {{template "quota-mode-notes"}}
 <p class="subtext" data-traffic-edit hidden>更改配额规则会保留开始时间和已用量。</p>
+{{with .QuotaPeriods}}{{with index . 0}}
+<p class="subtext" data-quota-preview data-rx="{{.RX}}" data-tx="{{.TX}}" data-default-quota="{{$.DefaultQuotaBytes}}" hidden>
+<span>将保留已用流量 {{bytes .Used}}。</span><span data-quota-impact role="status" hidden> 保存后，已用量达到或超过上限，账户将暂停代理。</span>
+</p>
+{{end}}{{end}}
 <p class="subtext" data-traffic-new hidden>旧周期保留为历史记录，新周期从零开始计量。</p>
 <div class="user-quota-footer">
 <button class="primary" name="action" value="user-traffic-plan">保存</button>

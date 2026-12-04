@@ -44,6 +44,8 @@ type Status struct {
 	CorePorts                                       map[string]uint16
 	Connections                                     int
 	Pending                                         int
+	OldestUnsent                                    time.Time `json:",omitzero"`
+	PendingExact                                    bool      `json:",omitempty"`
 	SampledAt                                       time.Time
 }
 type Report struct {

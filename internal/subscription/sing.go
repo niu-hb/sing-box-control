@@ -58,6 +58,12 @@ func singNode(name string, node Endpoint) fields {
 	return outbound
 }
 
+// ProbeOutbound uses the same parameters as a sing-box subscription.
+func ProbeOutbound(node Endpoint) (json.RawMessage, error) {
+	b, err := json.Marshal(singNode("probe", node))
+	return json.RawMessage(b), err
+}
+
 func singDNS(servers []string, p Policy) fields {
 	domains, _ := splitServers(servers)
 	rules := []fields{}

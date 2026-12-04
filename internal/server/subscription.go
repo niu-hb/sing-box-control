@@ -109,25 +109,9 @@ func (s *Server) publishedEndpoints(m Model, u User) ([]subscription.PublishedNo
 			if !e.Published || !credentialReady(n, e, u) {
 				continue
 			}
-			key, err := s.protocolCredential(u, e.Protocol)
+			e, err := s.endpointCredentials(u, e)
 			if err != nil {
 				return nil, err
-			}
-			if e.Protocol == "vless" {
-				e.UUID = key
-			} else {
-				e.Password = key
-			}
-			if e.Obfs != nil {
-				raw, err := decode(e.Obfs.Password)
-				if err != nil {
-					return nil, err
-				}
-				value, err := openCredential(raw, s.encryptionKey)
-				if err != nil {
-					return nil, err
-				}
-				e.Obfs = &subscription.Obfuscation{Type: e.Obfs.Type, Password: string(value)}
 			}
 			items = append(items, subscription.PublishedNode{Hostname: n.DisplayName(), Endpoint: e})
 		}
@@ -137,6 +121,30 @@ func (s *Server) publishedEndpoints(m Model, u User) ([]subscription.PublishedNo
 		return strings.Compare(a.Hostname+"\x00"+a.Tag+"\x00"+a.ID, b.Hostname+"\x00"+b.Tag+"\x00"+b.ID) < 0
 	})
 	return items, nil
+}
+
+func (s *Server) endpointCredentials(u User, e subscription.Endpoint) (subscription.Endpoint, error) {
+	key, err := s.protocolCredential(u, e.Protocol)
+	if err != nil {
+		return e, err
+	}
+	if e.Protocol == "vless" {
+		e.UUID = key
+	} else {
+		e.Password = key
+	}
+	if e.Obfs != nil {
+		raw, err := decode(e.Obfs.Password)
+		if err != nil {
+			return e, err
+		}
+		value, err := openCredential(raw, s.encryptionKey)
+		if err != nil {
+			return e, err
+		}
+		e.Obfs = &subscription.Obfuscation{Type: e.Obfs.Type, Password: string(value)}
+	}
+	return e, nil
 }
 
 func credentialReady(n Node, e subscription.Endpoint, u User) bool {
