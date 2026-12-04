@@ -20,6 +20,7 @@ Sing-box Control · 管理端
             [--listen 地址:端口] [--public-url 对外地址]
             [--certificate 证书文件] [--key 私钥文件]
             [--certificate-roots 目录1,目录2]
+            [--trusted-proxies CIDR1,CIDR2]
       生成首次使用的配置文件。已有文件时拒绝覆盖。
   init [--user 账号] [--password-file 文件]
       初始化管理员和面板路径。账号默认 admin。

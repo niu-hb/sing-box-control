@@ -4,7 +4,17 @@
 
 ## 安装
 
-从 [GitHub Release](https://github.com/niu-hb/sing-box-control/releases) 下载 `install.sh`。三组件同版本发布，支持 Linux amd64 和 arm64，节点使用 systemd 和 polkit。安装使用同一个带 `sudo` 的运维账户，服务账户由安装脚本创建。
+从 [GitHub Release](https://github.com/niu-hb/sing-box-control/releases) 下载对应架构的 Linux 安装包。每个包包含三组件、安装器、systemd 服务文件和校验清单。以下以 amd64 为例，arm64 使用对应文件名。
+
+```bash
+tar -xzf sing-box-control-linux-amd64.tar.gz
+cd sing-box-control-linux-amd64
+sudo bash install.sh
+```
+
+终端菜单可以选管理端、代理节点或同机部署。同机部署会先安装 Control，再安装 Agent 和 Core，节点注册票据可从刚安装的管理面板获取，也可留空稍后注册。安装器使用同目录文件校验并安装。节点需要 systemd 和 polkit，首次安装节点请准备自己的 sing-box JSON 配置。安装使用带 `sudo` 的运维账户，服务账户由脚本创建。
+
+下载新包后，可在菜单选择「升级已安装角色」，也可运行 `sudo bash install.sh upgrade` 自动识别角色。升级使用包内版本和现有服务配置。同机升级按 Control、Agent/Core 的顺序执行。
 
 | 组件 | 服务账户 | systemd 服务 | 命令入口与程序名 |
 | --- | --- | --- | --- |
@@ -13,6 +23,10 @@
 | Core | `sbc-core` | `sbc-core.service` | `sbc-core` |
 
 命令入口位于 `/usr/local/bin/`，指向 `/usr/local/lib/sing-box-control/` 中的同名程序。
+
+### 命令行安装
+
+自动化可以显式传入角色和参数。同一个安装器支持直接从解压目录安装、使用 `--bundle` 配合 `--checksums` 安装，或者作为独立脚本从 GitHub 下载工件。
 
 ```bash
 sudo bash install.sh server --repo niu-hb/sing-box-control \

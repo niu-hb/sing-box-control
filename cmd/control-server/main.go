@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -177,11 +178,21 @@ func configure(configFile string, c core.ServerConfig, args []string) error {
 	f.StringVar(&c.Transport.Certificate, "certificate", "", "server PEM file")
 	f.StringVar(&c.Transport.Key, "key", "", "server PEM key")
 	roots := f.String("certificate-roots", "", "comma-separated authorized certificate directories")
+	proxies := f.String("trusted-proxies", "", "comma-separated trusted reverse proxy CIDRs")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
 	if *roots != "" {
 		c.CertificateRoots = strings.Split(*roots, ",")
+	}
+	if *proxies != "" {
+		for _, entry := range strings.Split(*proxies, ",") {
+			cidr := strings.TrimSpace(entry)
+			if _, _, err := net.ParseCIDR(cidr); err != nil {
+				return errors.New("invalid trusted reverse proxy CIDR")
+			}
+			c.TrustedProxies = append(c.TrustedProxies, cidr)
+		}
 	}
 	if _, err := os.Stat(configFile); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("configuration already exists")

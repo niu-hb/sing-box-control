@@ -51,17 +51,22 @@ jobs:
           bash scripts/package-sbc-core.sh .sing-box-upstream "$RUNNER_TEMP/sbc-core" "$version"
           for arch in amd64 arm64; do
             work="$(mktemp -d)"
+            name="sing-box-control-linux-$arch"
+            package="$work/$name"
+            mkdir -p "$package"
             export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
             ldflags="-s -w -X sing-box-control/internal/core.Version=$version"
-            go build -trimpath -ldflags="$ldflags" -o "$work/sbc-control" ./cmd/control-server
-            go build -trimpath -ldflags="$ldflags" -o "$work/sbc-agent" ./cmd/node-agent
-            install -m 644 deploy/*.service deploy/50-sing-box-control.rules "$work"
-            install -m 755 install.sh "$work"
-            install -m 0755 "$RUNNER_TEMP/sbc-core/$arch/sbc-core" "$work"
-            install -m 0644 "$RUNNER_TEMP/sbc-core/$arch/sbc-core-LICENSE" "$work"
-            tar -C "$work" -czf "dist/sing-box-control-linux-$arch.tar.gz" sbc-control sbc-agent sbc-core \
-              sbc-control.service sbc-agent.service sbc-core.service \
-              50-sing-box-control.rules sbc-core-LICENSE install.sh
+            go build -trimpath -ldflags="$ldflags" -o "$package/sbc-control" ./cmd/control-server
+            go build -trimpath -ldflags="$ldflags" -o "$package/sbc-agent" ./cmd/node-agent
+            install -m 644 deploy/*.service deploy/50-sing-box-control.rules "$package"
+            install -m 755 install.sh "$package"
+            install -m 0755 "$RUNNER_TEMP/sbc-core/$arch/sbc-core" "$package"
+            install -m 0644 "$RUNNER_TEMP/sbc-core/$arch/sbc-core-LICENSE" "$package"
+            printf '%s %s\n' "$version" "$arch" > "$package/PACKAGE"
+            (cd "$package" && sha256sum PACKAGE install.sh sbc-control sbc-agent sbc-core \
+              sbc-control.service sbc-agent.service sbc-core.service 50-sing-box-control.rules \
+              sbc-core-LICENSE > PACKAGE-SHA256SUMS && sha256sum -c PACKAGE-SHA256SUMS)
+            tar -C "$work" -czf "dist/$name.tar.gz" "$name"
             rm -rf "$work"
           done
           cp install.sh dist/
