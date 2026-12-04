@@ -28,17 +28,28 @@ document.querySelectorAll(".endpoint-form").forEach((form) => {
 });
 
 document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
+  const operation = plan.querySelector("[name=traffic_operation]");
   const mode = plan.querySelector("[name=traffic_mode]");
-  const fields = plan.querySelectorAll("[data-traffic-fixed]");
-  const refresh = () => {
-    const fixed = mode.value === "fixed";
-    fields.forEach((field) => {
-      const input = field.querySelector("input");
-      field.hidden = !fixed;
-      input.disabled = !fixed;
-      input.required = fixed;
+  const submit = plan.querySelector("button[type=submit], button[name=action]");
+  const show = (selector, visible) => {
+    plan.querySelectorAll(selector).forEach((field) => {
+      field.hidden = !visible;
+      const input = field.querySelector("input, select");
+      if (input) input.disabled = !visible;
     });
   };
+  const refresh = () => {
+    const newPeriod = operation.value === "new";
+    const fixed = newPeriod && mode.value === "fixed";
+    show("[data-traffic-edit]", !newPeriod);
+    show("[data-traffic-new]", newPeriod);
+    show("[data-traffic-fixed]", fixed);
+    plan.querySelector("[name=traffic_start]").required = fixed;
+    plan.querySelector("[name=traffic_months]").required = fixed;
+    submit.textContent = newPeriod ? "开启新周期" : "保存修改";
+    submit.dataset.confirm = newPeriod ? "开启新周期后，已用量从零开始计量。继续吗？" : "";
+  };
+  operation.addEventListener("change", refresh);
   mode.addEventListener("change", refresh);
   refresh();
 });

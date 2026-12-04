@@ -33,6 +33,30 @@
 .subscription-block img { display: block; margin-top: .65rem; max-width: 100%; height: auto; }
 .user-traffic-table { max-height: 29rem; }
 .user-traffic-table thead th { position: sticky; top: 0; }
+.user-list-tools { display: flex; flex-wrap: wrap; align-items: start; gap: .65rem 1.25rem; padding: .95rem 1rem; }
+.user-list-tools summary { padding: .35rem 0; }
+.user-list-tools form { padding: .55rem 0 .25rem; }
+.user-access-card > .inline { padding: 0; }
+.user-access-card > .endpoint-list { border-top: 1px solid var(--edge); padding-top: .85rem; }
+.user-quota-form { display: grid; gap: 1rem; }
+.user-quota-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .95rem .85rem; align-items: start; }
+.user-quota-amount { display: grid; grid-template-columns: minmax(0, 1fr) 4.25rem; gap: .35rem .5rem; }
+.user-quota-amount small { grid-column: 1 / -1; color: var(--muted); }
+.user-quota-current { display: grid; gap: .35rem; color: var(--muted); font-size: .9rem; }
+.user-quota-current strong { display: flex; align-items: center; min-height: 2.45rem; color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+.user-quota-form p { margin: 0; font-size: .86rem; line-height: 1.55; }
+.user-quota-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .65rem; padding-top: .85rem; border-top: 1px solid var(--edge); }
+.user-history-layout .record-card { overflow: hidden; }
+.user-history-layout .record-card > .scroll { margin-inline: -1.2rem; }
+.user-history-layout th, .user-history-layout td { padding: .6rem .75rem; }
+.user-history-layout .user-quota-date { width: 7.7rem; min-width: 6.1rem; white-space: normal; font-variant-numeric: tabular-nums; }
+.user-history-layout:has(> :only-child), .user-settings-layout:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1121px) {
+  .user-history-layout { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .user-quota-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .rules-editor textarea { min-height: 56vh; resize: vertical; line-height: 1.5; tab-size: 2; }
 .rules-side { min-width: 0; }
 .rules-side .rule-preview pre { max-height: 44vh; overflow: auto; }

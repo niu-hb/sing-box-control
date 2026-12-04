@@ -173,10 +173,22 @@ func (s *Server) update(form url.Values, act string) (string, string, error) {
 	case "node-create", "node-ticket", "node-revoke", "node-save", "node-archive", "node-restore", "endpoint-save", "endpoint-remove":
 		secret, err = s.updateNode(&m, id, form, act)
 	case "user-save", "user-traffic-plan", "user-quota-reset", "user-toggle", "user-subscription", "user-rotate", "user-credential", "user-disable-subscription", "user-confirm", "user-import-subscription", "user-archive", "user-restore":
+		now := time.Now().UTC()
+		if act == "user-traffic-plan" {
+			if err := s.refreshQuotaPeriods(m, now); err != nil {
+				return "", "", errors.New("暂时无法读取当前配额周期")
+			}
+		}
 		before := m.Users[id]
 		secret, err = s.updateUser(&m, id, form, act)
 		if err == nil && (act == "user-traffic-plan" || act == "user-quota-reset") {
-			extra, err = s.quotaEditSQL(before, m.Users[id], time.Now().UTC(), act == "user-quota-reset")
+			user := m.Users[id]
+			if form.Get("traffic_operation") == "edit" && act == "user-traffic-plan" {
+				extra, err = s.editCurrentQuota(&user, form, now)
+			} else {
+				extra, err = s.quotaEditSQL(before, user, now, act == "user-quota-reset" || form.Get("traffic_operation") == "new")
+			}
+			m.Users[id] = user
 		}
 	case "users-revert":
 		err = s.revertUsers(&m, form.Get("revision"))

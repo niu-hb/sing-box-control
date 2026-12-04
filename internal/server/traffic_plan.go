@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -18,12 +19,17 @@ const (
 	quotaFixed     = "fixed"
 	quotaStartForm = "2006-01-02T15:04"
 	lastQuotaYear  = 9999
+	quotaUnitM     = 1 << 20
+	quotaUnitG     = 1 << 30
+	quotaMaxDigits = 10
+	quotaInputSize = 42
 )
 
 type trafficPlan struct {
 	Mode       string
 	QuotaBytes *uint64    `json:",omitempty"`
 	Start      *time.Time `json:",omitempty"`
+	End        *time.Time `json:",omitempty"`
 	Months     int        `json:",omitempty"`
 	Enforce    bool       `json:",omitempty"`
 }
@@ -35,11 +41,27 @@ func (u User) Plan() trafficPlan {
 	return trafficPlan{Mode: quotaMonthly}
 }
 
+func (p trafficPlan) QuotaUnit() string {
+	if p.QuotaBytes != nil && *p.QuotaBytes >= quotaUnitG {
+		return "G"
+	}
+	return "M"
+}
+
 func (p trafficPlan) QuotaInput() string {
 	if p.QuotaBytes == nil {
 		return ""
 	}
-	return strconv.FormatUint(*p.QuotaBytes, 10)
+	unit := quotaUnitBytes(p.QuotaUnit())
+	value := new(big.Rat).SetFrac(new(big.Int).SetUint64(*p.QuotaBytes), big.NewInt(unit))
+	// Keep the shortest decimal that can round-trip a stored byte count.
+	for digits := 0; digits < quotaMaxDigits; digits++ {
+		raw := value.FloatString(digits)
+		if bytes, err := parseQuotaAmount(raw, unit); err == nil && bytes == *p.QuotaBytes {
+			return raw
+		}
+	}
+	return value.FloatString(quotaMaxDigits)
 }
 
 func (p trafficPlan) StartInput() string {
@@ -51,12 +73,9 @@ func (p trafficPlan) StartInput() string {
 
 func parseTrafficPlan(form url.Values) (*trafficPlan, error) {
 	p := &trafficPlan{Mode: form.Get("traffic_mode"), Enforce: form.Get("traffic_enforce") == "on"}
-	if raw := strings.TrimSpace(form.Get("traffic_quota_bytes")); raw != "" {
-		quota, err := strconv.ParseUint(raw, 10, 64)
-		if err != nil {
-			return nil, errors.New("流量总量须为非负整数（字节）")
-		}
-		p.QuotaBytes = &quota
+	var err error
+	if p.QuotaBytes, err = parseQuotaLimit(form); err != nil {
+		return nil, err
 	}
 	switch p.Mode {
 	case quotaPermanent, quotaMonthly:
@@ -78,6 +97,57 @@ func parseTrafficPlan(form url.Values) (*trafficPlan, error) {
 	}
 }
 
+func quotaUnitBytes(unit string) int64 {
+	switch unit {
+	case "M":
+		return quotaUnitM
+	case "G":
+		return quotaUnitG
+	default:
+		return 0
+	}
+}
+
+func parseQuotaLimit(form url.Values) (*uint64, error) {
+	if form.Has("traffic_quota_amount") {
+		raw := strings.TrimSpace(form.Get("traffic_quota_amount"))
+		unit := quotaUnitBytes(form.Get("traffic_quota_unit"))
+		if unit == 0 {
+			return nil, errors.New("请选择 M 或 G 作为流量单位")
+		}
+		if raw == "" {
+			return nil, nil
+		}
+		quota, err := parseQuotaAmount(raw, unit)
+		return &quota, err
+	}
+	if raw := strings.TrimSpace(form.Get("traffic_quota_bytes")); raw != "" {
+		quota, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return nil, errors.New("流量总量须为非负整数（字节）")
+		}
+		return &quota, nil
+	}
+	return nil, nil
+}
+
+func parseQuotaAmount(raw string, unit int64) (uint64, error) {
+	whole, fraction, decimal := strings.Cut(raw, ".")
+	digits := func(value string) bool {
+		return value != "" && strings.Trim(value, "0123456789") == ""
+	}
+	if len(raw) > quotaInputSize || !digits(whole) || (decimal && !digits(fraction)) {
+		return 0, errors.New("流量总量须为非负数，支持小数")
+	}
+	value, _ := new(big.Rat).SetString(raw)
+	value.Mul(value, new(big.Rat).SetInt64(unit))
+	quota, err := strconv.ParseUint(value.FloatString(0), 10, 64)
+	if err != nil || (quota == 0 && value.Sign() > 0) {
+		return 0, errors.New("流量总量超出可用范围")
+	}
+	return quota, nil
+}
+
 func quotaMinute(t time.Time) int64 {
 	return t.Truncate(time.Minute).Unix() / int64(time.Minute/time.Second)
 }
@@ -89,6 +159,9 @@ func (p trafficPlan) window(now time.Time) (start, expiry time.Time) {
 		expiry = start.AddDate(0, 1, 0)
 	case quotaFixed:
 		start = p.Start.UTC()
+		if p.End != nil {
+			return start, p.End.UTC()
+		}
 		// Use the target month's last day when the original day does not exist.
 		first := time.Date(start.Year(), start.Month()+time.Month(p.Months), 1,
 			start.Hour(), start.Minute(), 0, 0, time.UTC)
@@ -120,8 +193,8 @@ func (s *Server) subscriptionUsage(u User, now time.Time) (quotaUsage, error) {
 		usage.Total = *p.QuotaBytes
 	}
 	start, expiry := p.window(now.UTC())
-	var rows []quotaPeriod
-	if err := s.db.Query("SELECT "+quotaColumns+" FROM user_quota_periods WHERE user_id="+core.Quote(u.ID)+" ORDER BY start_at DESC LIMIT 1;", &rows); err != nil {
+	rows, err := s.latestUserQuota(u.ID)
+	if err != nil {
 		return quotaUsage{}, err
 	}
 	if len(rows) != 0 {

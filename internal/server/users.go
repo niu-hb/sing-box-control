@@ -37,7 +37,14 @@ func (s *Server) updateUser(m *Model, id string, form url.Values, act string) (s
 	case "user-save":
 		err = saveUser(*m, &u, form)
 	case "user-traffic-plan":
-		u.TrafficPlan, err = parseTrafficPlan(form)
+		switch form.Get("traffic_operation") {
+		case "edit":
+			// The stored period supplies the start time when editing in place.
+		case "", "new":
+			u.TrafficPlan, err = parseTrafficPlan(form)
+		default:
+			err = errors.New("请选择有效的配额操作")
+		}
 	case "user-quota-reset":
 		p := u.Plan()
 		if p.Mode == quotaMonthly {
@@ -46,6 +53,7 @@ func (s *Server) updateUser(m *Model, id string, form url.Values, act string) (s
 		if p.Mode == quotaFixed {
 			start := time.Now().UTC().Truncate(time.Minute)
 			p.Start = &start
+			p.End = nil
 		}
 		u.TrafficPlan = &p
 	case "user-toggle":
