@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS user_quota_periods (
  PRIMARY KEY(user_id,start_at), CHECK(end_at IS NULL OR end_at>start_at)
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX IF NOT EXISTS user_quota_active ON user_quota_periods(user_id) WHERE state='active';
+CREATE TABLE IF NOT EXISTS user_quota_gaps (
+ user_id TEXT NOT NULL, start_at INTEGER NOT NULL, end_at INTEGER NOT NULL,
+ PRIMARY KEY(user_id,start_at), CHECK(end_at>start_at)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS node_traffic_hourly (
  node TEXT NOT NULL, source TEXT NOT NULL, subject TEXT NOT NULL, hour TEXT NOT NULL,
  rx INTEGER NOT NULL, tx INTEGER NOT NULL, PRIMARY KEY(node,source,subject,hour)

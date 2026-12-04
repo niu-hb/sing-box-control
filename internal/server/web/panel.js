@@ -40,6 +40,7 @@ document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
   const end = endField.querySelector("input");
   const initialStart = start.value;
   const initialEnd = end.value;
+  const currentMode = plan.dataset.currentMode;
   const editOption = operation?.querySelector('[value="edit"]');
   const submit = plan.querySelector("button[name=action]");
   let editing;
@@ -65,10 +66,6 @@ document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
     return shiftMonths(date, months).toISOString().slice(0, 16);
   };
   const refresh = () => {
-    if (editOption) {
-      editOption.disabled = mode.value !== plan.dataset.currentMode;
-      if (editOption.disabled) operation.value = "new";
-    }
     const edit = operation?.value === "edit";
     if (edit !== editing) {
       start.value = edit ? (start.dataset.currentStart || initialStart) : initialStart;
@@ -77,15 +74,27 @@ document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
     }
     const rolling = mode.value === "monthly";
     const configurable = rolling || mode.value === "fixed";
-    startField.hidden = endField.hidden = !configurable;
+    const calendar = mode.value === "calendar";
+    const sameRule = edit && mode.value === currentMode;
+    startField.hidden = !configurable && !edit;
+    endField.hidden = !configurable && !(edit && calendar);
     start.disabled = !configurable || edit;
     start.required = configurable && !edit;
     start.readOnly = edit;
-    end.readOnly = rolling;
-    end.disabled = !configurable;
+    end.readOnly = mode.value !== "fixed";
+    end.disabled = end.readOnly;
     end.required = mode.value === "fixed";
-    end.value = rolling ? (edit ? end.dataset.currentEnd || "" : nextEnd(start.value, true))
-      : customEnd || nextEnd(start.value, false) || initialEnd;
+    if (calendar && edit) {
+      const boundary = new Date(Math.max(Date.parse(start.value + "Z"), Date.parse(initialStart + "Z")));
+      boundary.setUTCDate(1);
+      boundary.setUTCMonth(boundary.getUTCMonth() + 1);
+      boundary.setUTCHours(0, 0, 0, 0);
+      end.value = sameRule ? end.dataset.currentEnd || "" : boundary.toISOString().slice(0, 16);
+    } else if (rolling) {
+      end.value = sameRule ? end.dataset.currentEnd || "" : nextEnd(start.value, true);
+    } else {
+      end.value = customEnd || nextEnd(edit ? initialStart : start.value, false) || initialEnd;
+    }
     for (const note of plan.querySelectorAll("[data-traffic-note]")) {
       note.hidden = note.dataset.trafficNote !== mode.value;
     }

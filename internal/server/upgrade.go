@@ -96,6 +96,7 @@ DELETE FROM proxy_traffic_daily;
 DELETE FROM user_traffic_hourly;
 DELETE FROM node_traffic_hourly;
 DELETE FROM user_quota_traffic;
+DELETE FROM user_quota_gaps;
 DELETE FROM net_traffic_snapshots;
 DELETE FROM net_latest;
 DELETE FROM user_quota_periods AS p WHERE start_at < (SELECT max(start_at) FROM user_quota_periods WHERE user_id=p.user_id);

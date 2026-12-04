@@ -41,8 +41,9 @@ func findPanelPage(path string) (panelPage, bool) {
 }
 
 type panelFeedback struct {
-	Notice   string
-	Revealed string
+	Notice     string
+	Revealed   string
+	QuotaPause *quotaPauseConfirmation
 }
 
 func (s *Server) rememberFeedback(r *http.Request, page string, result panelFeedback) {
@@ -104,7 +105,7 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, se session, page p
 		Base: s.panelPath(), CSRF: se.CSRF, Secure: s.protected(r), Page: page,
 		Selected: r.URL.Query().Get("selected"),
 		Period:   r.URL.Query().Get("period"), ShowArchived: r.URL.Query().Get("archived") == "1",
-		Navigation: panelNavigation, Notice: result.Notice, Revealed: result.Revealed,
+		Navigation: panelNavigation, Notice: result.Notice, Revealed: result.Revealed, QuotaPause: result.QuotaPause,
 	}
 	if err := s.loadPanelPage(&view); err != nil {
 		http.Error(w, "页面数据暂不可用", http.StatusServiceUnavailable)

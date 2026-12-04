@@ -326,7 +326,9 @@ WITH usage AS (
   (SELECT start_at FROM user_quota_periods p WHERE p.user_id=usage.id
    AND p.start_at<=%[5]d AND (p.end_at IS NULL OR p.end_at>%[5]d) ORDER BY start_at DESC LIMIT 1)
  END start_at
- FROM usage
+ FROM usage WHERE NOT EXISTS (
+  SELECT 1 FROM user_quota_gaps g WHERE g.user_id=usage.id AND g.start_at<=%[5]d AND g.end_at>%[5]d
+ )
 ), amounts AS (
  SELECT id,start_at,sum(rx) rx,sum(tx) tx FROM rated GROUP BY id,start_at
 )
@@ -339,12 +341,14 @@ SELECT CASE json_extract(j.value,'$.Source') WHEN 'net' THEN 'net' ELSE 'proxy' 
 FROM records r,json_each(r.value,'$.Traffic') j
 WHERE EXISTS(SELECT 1 FROM accepted) AND r.bucket='traffic' AND r.key=%[3]s
   AND json_extract(j.value,'$.Source') IN ('net','user','proxy')
-  AND (json_extract(j.value,'$.Gap')=1 OR (json_extract(j.value,'$.Source')='user' AND NOT EXISTS (
+  AND (json_extract(j.value,'$.Gap')=1 OR (json_extract(j.value,'$.Source')='user' AND (EXISTS (
+    SELECT 1 FROM user_quota_gaps g WHERE g.user_id=json_extract(j.value,'$.Subject') AND g.start_at<=%[5]d AND g.end_at>%[5]d
+  ) OR NOT EXISTS (
     SELECT 1 FROM user_quota_periods p WHERE p.user_id=json_extract(j.value,'$.Subject') AND (
       (COALESCE(json_extract(j.value,'$.Cycle'),0)>0 AND p.start_at=json_extract(j.value,'$.Cycle')) OR
       (COALESCE(json_extract(j.value,'$.Cycle'),0)=0 AND p.start_at<=%[5]d AND (p.end_at IS NULL OR p.end_at>%[5]d))
     )
-  )));
+  ))));
 INSERT INTO net_latest
 SELECT %[1]s,json_extract(j.value,'$.Source'),%[3]s,
        json_extract(j.value,'$.RX'),json_extract(j.value,'$.TX')

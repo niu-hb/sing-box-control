@@ -117,12 +117,7 @@ func quotaEndSQL(end time.Time) string {
 }
 
 func insertQuotaPeriod(id string, p trafficPlan, quota string, start, end, now time.Time, seed bool) string {
-	state := "active"
-	if now.Before(start) {
-		state = "pending"
-	} else if !end.IsZero() && !now.Before(end) {
-		state = "ended"
-	}
+	state := quotaPeriodState(start, end, now)
 	values := fmt.Sprintf("%s,%d,%s,%s,%s,%s", core.Quote(id), start.Unix(), quotaEndSQL(end),
 		core.Quote(p.Mode), core.Quote(quota), core.Quote(state))
 	if !seed {
@@ -135,6 +130,16 @@ func insertQuotaPeriod(id string, p trafficPlan, quota string, start, end, now t
 	}
 	return "INSERT INTO user_quota_periods(user_id,start_at,end_at,mode,quota,state,rx,tx) SELECT " +
 		values + ",COALESCE(sum(rx),0),COALESCE(sum(tx),0)" + query + ";\n"
+}
+
+func quotaPeriodState(start, end, now time.Time) string {
+	if now.Before(start) {
+		return "pending"
+	}
+	if !end.IsZero() && !now.Before(end) {
+		return "ended"
+	}
+	return "active"
 }
 
 func (s *Server) quotaPeriodUpdates(u User, current quotaPeriod, now time.Time) string {
@@ -292,6 +297,14 @@ func (s *Server) latestUserQuota(id string) ([]quotaPeriod, error) {
 	return rows, err
 }
 
+type quotaPauseConfirmation struct {
+	UserID, PeriodStart, Mode, Amount, Unit, End, PreviousQuota string
+}
+
+func (*quotaPauseConfirmation) Error() string {
+	return "新上限已达到或低于当前已用量。确认保存后，该账户将暂停使用代理。"
+}
+
 func (s *Server) editCurrentQuota(user *User, form url.Values, now time.Time) (string, error) {
 	rows, err := s.latestUserQuota(user.ID)
 	if err != nil {
@@ -301,31 +314,80 @@ func (s *Server) editCurrentQuota(user *User, form url.Values, now time.Time) (s
 		return "", errors.New("当前没有可修改的配额周期，请开启新周期")
 	}
 	current := rows[0]
-	if raw := form.Get("traffic_period_start"); raw != "" && raw != strconv.FormatInt(current.StartAt, 10) {
+	periodStart := strconv.FormatInt(current.StartAt, 10)
+	if form.Get("traffic_period_start") != periodStart {
 		return "", errors.New("配额周期已变化，请重新打开后再修改")
 	}
-	plan := user.Plan()
-	mode := form.Get("traffic_mode")
-	if mode != plan.Mode {
-		return "", errors.New("更换配额类型时请开启新周期")
-	}
-	plan.QuotaBytes, err = parseQuotaLimit(form)
+	plan, end, err := reviseQuotaPlan(user.Plan(), current, form, now)
 	if err != nil {
 		return "", err
 	}
-	expirySQL := "end_at"
-	if raw := strings.TrimSpace(form.Get("traffic_end")); mode == quotaFixed && raw != current.EndInput() {
-		end, err := time.Parse(quotaStartForm, raw)
-		if err != nil || !end.After(now) || end.Unix() <= current.StartAt {
-			return "", errors.New("新到期时间须晚于当前时间及周期开始时间")
-		}
-		start := time.Unix(current.StartAt, 0).UTC()
-		plan.Start, plan.End = &start, &end
-		expirySQL = quotaEndSQL(end)
+	quota := s.periodQuota(plan)
+	updated := current
+	updated.Quota = quota
+	if updated.overLimit() && (current.limit() == 0 || updated.limit() < current.limit()) &&
+		form.Get("confirm_quota_pause") != current.Quota {
+		return "", &quotaPauseConfirmation{UserID: user.ID, PeriodStart: periodStart,
+			Mode: plan.Mode, Amount: form.Get("traffic_quota_amount"), Unit: form.Get("traffic_quota_unit"),
+			End: form.Get("traffic_end"), PreviousQuota: current.Quota}
 	}
 	user.TrafficPlan = &plan
-	return fmt.Sprintf("UPDATE user_quota_periods SET quota=%s,mode=%s,end_at=%s WHERE user_id=%s AND start_at=%d;\n",
-		core.Quote(s.periodQuota(plan)), core.Quote(plan.Mode), expirySQL, core.Quote(user.ID), current.StartAt), nil
+	id := core.Quote(user.ID)
+	state := quotaPeriodState(time.Unix(current.StartAt, 0), end, now)
+	sql := fmt.Sprintf("UPDATE user_quota_periods SET quota=%s,mode=%s,end_at=%s,state=%s WHERE user_id=%s AND start_at=%d;\n",
+		core.Quote(quota), core.Quote(plan.Mode), quotaEndSQL(end), core.Quote(state), id, current.StartAt)
+	if current.EndAt != nil && *current.EndAt < now.Unix() && (end.IsZero() || end.After(now)) {
+		// Reopening the row must not make traffic from the expired interval billable.
+		sql += fmt.Sprintf("INSERT INTO user_quota_gaps(user_id,start_at,end_at) VALUES(%s,%d,%d);\n",
+			id, *current.EndAt, now.Unix())
+	}
+	return sql, nil
+}
+
+func reviseQuotaPlan(previous trafficPlan, current quotaPeriod, form url.Values, now time.Time) (trafficPlan, time.Time, error) {
+	quota, err := parseQuotaLimit(form)
+	plan := trafficPlan{Mode: form.Get("traffic_mode"), QuotaBytes: quota}
+	if err != nil {
+		return plan, time.Time{}, err
+	}
+	start := time.Unix(current.StartAt, 0).UTC()
+	var end time.Time
+	if current.EndAt != nil {
+		end = time.Unix(*current.EndAt, 0).UTC()
+	}
+	switch plan.Mode {
+	case quotaPermanent:
+		end = time.Time{}
+	case quotaCalendar:
+		if plan.Mode != previous.Mode {
+			end = calendarMonth(maxTime(start, now)).AddDate(0, 1, 0)
+		}
+	case quotaMonthly:
+		plan.Start = &start
+		if plan.Mode == previous.Mode && previous.Start != nil {
+			plan.Start = previous.Start
+		} else {
+			end = nextMonthlyEnd(start, maxTime(start, now))
+		}
+	case quotaFixed:
+		if raw := strings.TrimSpace(form.Get("traffic_end")); previous.Mode != quotaFixed || raw != current.EndInput() {
+			end, err = time.Parse(quotaStartForm, raw)
+			if err != nil || !end.After(maxTime(start, now)) {
+				return plan, end, errors.New("结束时间须晚于当前时间及周期开始时间")
+			}
+		}
+		plan.Start, plan.End = &start, &end
+	default:
+		return plan, end, errors.New("请选择有效的流量有效期")
+	}
+	return plan, end, nil
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func (s *Server) openQuotaPeriod(after User, now time.Time) (string, error) {

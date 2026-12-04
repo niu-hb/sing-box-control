@@ -41,6 +41,7 @@ type trafficDay struct {
 	RX, TX uint64
 }
 type pageView struct {
+	QuotaPause                                            *quotaPauseConfirmation
 	RejectedBatches                                       []rejectedBatchView
 	PendingBatches                                        int
 	RulePreview                                           []policyOutput
@@ -148,10 +149,12 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notice, secret, err := s.update(r.PostForm, act, admin.Username)
+	var quotaPause *quotaPauseConfirmation
 	if err != nil {
 		notice = err.Error()
+		errors.As(err, &quotaPause)
 	}
-	s.redirectWithFeedback(w, r, destination, panelFeedback{Notice: notice, Revealed: secret})
+	s.redirectWithFeedback(w, r, destination, panelFeedback{Notice: notice, Revealed: secret, QuotaPause: quotaPause})
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	c, err := r.Cookie("sbc_session")

@@ -52,6 +52,17 @@
 </div>{{end}}</div>
 {{if not .Archived}}<div class="card record-card">
 <h2>流量配额</h2>
+{{with $.QuotaPause}}{{if eq .UserID $user.ID}}
+<form class="inline" method="post" action="{{$.Base}}action">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.UserID}}">
+<input type="hidden" name="traffic_operation" value="edit"><input type="hidden" name="traffic_period_start" value="{{.PeriodStart}}">
+<input type="hidden" name="traffic_mode" value="{{.Mode}}"><input type="hidden" name="traffic_end" value="{{.End}}">
+<input type="hidden" name="traffic_quota_amount" value="{{.Amount}}"><input type="hidden" name="traffic_quota_unit" value="{{.Unit}}">
+<input type="hidden" name="confirm_quota_pause" value="{{.PreviousQuota}}">
+<button class="danger" name="action" value="user-traffic-plan">确认保存并暂停代理</button>
+<a href="?selected={{.UserID}}">取消</a>
+</form>
+{{end}}{{end}}
 {{if .QuotaPeriods}}{{with index .QuotaPeriods 0}}
 <dl class="user-quota-summary">
 <div><dt>已用 / 总量</dt><dd><strong>{{bytes .Used}}</strong> / {{.QuotaLabel}}</dd></div>
@@ -68,7 +79,7 @@
 <div class="user-quota-fields">
 {{template "quota-mode-field" .Plan.Mode}}
 <label>操作<select name="traffic_operation">
-{{if .QuotaPeriods}}<option value="edit">修改现有周期</option>{{end}}
+{{if .QuotaPeriods}}<option value="edit">修改当前周期（保留用量）</option>{{end}}
 <option value="new">开启新周期</option>
 </select></label>
 {{template "quota-amount-field" .Plan}}
@@ -80,7 +91,7 @@
 </div>
 <p class="subtext">留空使用默认配额（{{$.DefaultQuotaLabel}}），填 0 表示不限量。</p>
 {{template "quota-mode-notes"}}
-<p class="subtext" data-traffic-edit hidden>保留开始时间和已用量。</p>
+<p class="subtext" data-traffic-edit hidden>更改配额规则会保留开始时间和已用量。</p>
 <p class="subtext" data-traffic-new hidden>旧周期保留为历史记录，新周期从零开始计量。</p>
 <div class="user-quota-footer">
 <button class="primary" name="action" value="user-traffic-plan">保存</button>
