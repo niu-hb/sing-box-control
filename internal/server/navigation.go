@@ -44,6 +44,7 @@ type panelFeedback struct {
 	Notice     string
 	Revealed   string
 	QuotaPause *quotaPauseConfirmation
+	RuleDraft  *string
 }
 
 func (s *Server) rememberFeedback(r *http.Request, page string, result panelFeedback) {
@@ -111,6 +112,9 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, se session, page p
 		http.Error(w, "页面数据暂不可用", http.StatusServiceUnavailable)
 		return
 	}
+	if page.Path == "rules" && result.RuleDraft != nil {
+		view.Draft, view.DraftRejected = *result.RuleDraft, true
+	}
 	s.render(w, "panel.html", view)
 }
 
@@ -136,7 +140,9 @@ func (s *Server) loadPanelPage(view *pageView) error {
 		return s.loadTrafficPage(view, m)
 	case "rules":
 		view.Rules, view.Draft = m.Rules, string(m.Rules.Draft)
-		if !hasPolicy(m.Rules.Draft) {
+		if hasPolicy(m.Rules.Draft) {
+			view.DraftDigest = core.Digest(view.Draft)
+		} else {
 			view.Draft = string(subscription.Default())
 		}
 		var formatted bytes.Buffer

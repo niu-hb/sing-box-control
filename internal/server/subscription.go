@@ -1,7 +1,10 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -9,10 +12,35 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"sing-box-control/internal/core"
 	"sing-box-control/internal/subscription"
 )
+
+const maxProfileTitleLength = 120
+
+func updateProfileTitle(m *Model, title string) error {
+	if !utf8.ValidString(title) || strings.ContainsFunc(title, unicode.IsControl) {
+		return errors.New("订阅来源须为不含控制字符的文本")
+	}
+	title = strings.TrimSpace(title)
+	if utf8.RuneCountInString(title) > maxProfileTitleLength {
+		return fmt.Errorf("订阅来源最多 %d 字", maxProfileTitleLength)
+	}
+	m.Rules.ProfileTitle = title
+	m.log("更新订阅来源")
+	return nil
+}
+
+func profileTitleHeader(title string) string {
+	const prefix = "base64:"
+	if strings.HasPrefix(strings.ToLower(title), prefix) || strings.ContainsFunc(title, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return prefix + base64.StdEncoding.EncodeToString([]byte(title))
+	}
+	return title
+}
 
 func writePublicCertificate(w io.Writer, b []byte) {
 	_ = pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: b})
@@ -91,6 +119,9 @@ func (s *Server) writeSubscription(w http.ResponseWriter, r *http.Request, m Mod
 		return
 	}
 	usage.writeHeaders(w.Header())
+	if title := m.Rules.ProfileTitle; title != "" {
+		w.Header().Set("Profile-Title", profileTitleHeader(title))
+	}
 	w.Header().Set("Content-Type", media)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	if r.Method == http.MethodGet {

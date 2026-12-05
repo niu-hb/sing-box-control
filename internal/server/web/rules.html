@@ -1,34 +1,60 @@
 {{define "rules"}}
 <section id="rules">
-<div class="card rules-toolbar">
-<div class="action-row">
-<span class="pill">已发布版本 {{.Rules.Revision}}</span>
-<button form="rules-draft-form" name="action" value="rules-draft">校验并保存草稿</button>
-<button form="rules-draft-form" class="primary" name="action" value="rules-publish" data-confirm="发布上次保存的草稿？">发布已保存草稿</button>
-<button form="rules-draft-form" name="action" value="rules-default" data-confirm="发布内置策略为新版本，并保留你的草稿？">恢复内置默认</button>
-</div>
-<div class="rules-selectors">
-{{if .RuleHistory}}<form class="inline" method="post" action="{{.Base}}action">
+<header class="section-head rules-header">
+<h1>订阅规则</h1>
+<span class="pill">{{if .Rules.Revision}}已发布版本 {{.Rules.Revision}}{{else}}使用内置默认规则{{end}}</span>
+</header>
+<div class="card rules-profile-title">
+<form class="inline" method="post" action="{{.Base}}action">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>历史版本<select name="revision" required><option value="">选择版本</option>{{range .RuleHistory}}<option value="{{.}}">版本 {{.}}</option>{{end}}</select></label>
-<button name="action" value="rules-revert">恢复为新版本</button>
-</form>{{end}}
-{{if .RulePreview}}<label>预览格式<select data-rule-format aria-controls="rules-preview">
-{{range $index, $output := .RulePreview}}<option value="{{$index}}">{{$output.Format}}</option>{{end}}
-</select></label>{{end}}
-</div>
+<label>订阅来源（Profile-Title）<input type="text" name="profile_title" value="{{.Rules.ProfileTitle}}" placeholder="留空则不发送" autocomplete="off"></label>
+<button name="action" value="rules-profile-title">保存订阅来源</button>
+</form>
 </div>
 <div class="rules-layout">
-<form id="rules-draft-form" class="card rules-pane" method="post" action="{{.Base}}action">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<label for="rules-draft">订阅规则草稿</label>
-<textarea id="rules-draft" name="rules" rows="24" spellcheck="false">{{.Draft}}</textarea>
-</form>
 <div class="card rules-pane">
-<label for="rules-preview">已保存草稿的预览</label>
+<h2><label for="rules-draft">规则草稿</label></h2>
+<form id="rules-draft-form" method="post" action="{{.Base}}action">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<textarea id="rules-draft" name="rules" rows="24" spellcheck="false" aria-describedby="rules-draft-state"{{if .DraftRejected}} data-rejected{{end}}>
+{{.Draft}}</textarea>
+</form>
+<div class="rules-editor-actions">
+<p id="rules-draft-state" class="subtext" role="status">{{if .DraftRejected}}本次保存失败，输入已保留。{{else if .DraftDigest}}草稿已保存，可以发布。{{else}}保存草稿后即可发布。{{end}}</p>
+<div class="action-row">
+<button form="rules-draft-form" class="primary" name="action" value="rules-draft">校验并保存草稿</button>
+<form method="post" action="{{.Base}}action">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="draft_digest" value="{{.DraftDigest}}">
+<button name="action" value="rules-publish" data-rule-publish{{if .DraftDigest}} data-draft-saved{{end}}{{if or (not .DraftDigest) .DraftRejected}} disabled{{end}} data-confirm="发布已保存草稿，更新所有用户的订阅规则？">发布草稿</button>
+</form>
+</div>
+</div>
+</div>
+<div class="card rules-pane">
+<div class="rules-preview-header">
+<h2><label for="rules-preview">{{if .DraftDigest}}已保存草稿预览{{else}}内置默认规则预览{{end}}</label></h2>
+{{if .RulePreview}}<select aria-label="预览格式" data-rule-format aria-controls="rules-preview">
+{{range $index, $output := .RulePreview}}<option value="{{$index}}">{{$output.Format}}</option>{{end}}
+</select>{{end}}
+</div>
 <textarea id="rules-preview" rows="24" spellcheck="false" readonly>{{if .RulePreview}}{{(index .RulePreview 0).Body}}{{else}}校验并保存草稿后即可查看预览。{{end}}</textarea>
 {{range $index, $output := .RulePreview}}<template data-rule-output="{{$index}}">{{$output.Body}}</template>{{end}}
 </div>
 </div>
+<details class="card rules-history">
+<summary>历史版本与恢复</summary>
+<div class="rules-history-actions">
+{{if .RuleHistory}}<form class="inline" method="post" action="{{.Base}}action">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>历史版本<select name="revision" required><option value="">选择版本</option>{{range .RuleHistory}}<option value="{{.}}">版本 {{.}}</option>{{end}}</select></label>
+<button name="action" value="rules-revert" data-confirm="将所选版本发布为新版本，并用它替换当前草稿？">恢复并发布</button>
+</form>{{end}}
+<form method="post" action="{{.Base}}action">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button name="action" value="rules-default" data-confirm="将内置默认规则发布为新版本，并保留当前草稿？">发布内置默认</button>
+</form>
+</div>
+</details>
 </section>
 {{end}}

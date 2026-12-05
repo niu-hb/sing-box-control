@@ -9,6 +9,31 @@ document.querySelectorAll("[data-select]").forEach((input) => {
   input.addEventListener("focus", () => input.select());
 });
 
+const ruleDraft = document.getElementById("rules-draft");
+if (ruleDraft) {
+  const publish = document.querySelector("[data-rule-publish]");
+  const status = document.getElementById("rules-draft-state");
+  const initialStatus = status.textContent;
+  const saved = publish.hasAttribute("data-draft-saved");
+  const rejected = ruleDraft.hasAttribute("data-rejected");
+  const warnBeforeLeaving = (event) => {
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  const updateDraftState = () => {
+    const edited = ruleDraft.value !== ruleDraft.defaultValue;
+    const unsaved = edited || rejected;
+    publish.disabled = !saved || unsaved;
+    status.textContent = edited ? "有未保存的修改。保存草稿后即可发布。" : initialStatus;
+    if (unsaved) window.addEventListener("beforeunload", warnBeforeLeaving);
+    else window.removeEventListener("beforeunload", warnBeforeLeaving);
+  };
+  ruleDraft.addEventListener("input", updateDraftState);
+  ruleDraft.form.addEventListener("submit", () => window.removeEventListener("beforeunload", warnBeforeLeaving));
+  window.addEventListener("pageshow", updateDraftState);
+  updateDraftState();
+}
+
 const ruleFormat = document.querySelector("[data-rule-format]");
 if (ruleFormat) {
   const preview = document.getElementById("rules-preview");

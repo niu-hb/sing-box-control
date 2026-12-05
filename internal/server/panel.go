@@ -70,7 +70,8 @@ type pageView struct {
 	Users                                                 []userView
 	Online                                                int
 	Rules                                                 Rules
-	Draft                                                 string
+	Draft, DraftDigest                                    string
+	DraftRejected                                         bool
 	Audit                                                 []string
 	Transport                                             core.Transport
 	Details                                               map[string]any
@@ -154,12 +155,16 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notice, secret, err := s.update(r.PostForm, act, admin.Username)
-	var quotaPause *quotaPauseConfirmation
+	result := panelFeedback{Notice: notice, Revealed: secret}
 	if err != nil {
-		notice = err.Error()
-		errors.As(err, &quotaPause)
+		result.Notice = err.Error()
+		errors.As(err, &result.QuotaPause)
+		if act == "rules-draft" {
+			draft := r.PostForm.Get("rules")
+			result.RuleDraft = &draft
+		}
 	}
-	s.redirectWithFeedback(w, r, destination, panelFeedback{Notice: notice, Revealed: secret, QuotaPause: quotaPause})
+	s.redirectWithFeedback(w, r, destination, result)
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	c, err := r.Cookie("sbc_session")
@@ -206,6 +211,8 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 		}
 	case "users-revert":
 		err = s.revertUsers(&m, form.Get("revision"))
+	case "rules-profile-title":
+		err = updateProfileTitle(&m, form.Get("profile_title"))
 	case "rules-draft", "rules-publish", "rules-revert", "rules-default":
 		extra, err = s.updateRules(&m, form, act)
 	default:
@@ -351,6 +358,9 @@ func (s *Server) updateRules(m *Model, form url.Values, act string) (string, err
 	case "rules-publish":
 		if !hasPolicy(m.Rules.Draft) {
 			return "", errors.New("没有待发布规则")
+		}
+		if !same(core.Digest(string(m.Rules.Draft)), form.Get("draft_digest")) {
+			return "", errors.New("草稿已在其他页面更新，请查看最新预览后再发布")
 		}
 		if err := s.validatePolicy(*m, m.Rules.Draft); err != nil {
 			return "", err
