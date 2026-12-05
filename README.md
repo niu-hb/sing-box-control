@@ -65,6 +65,18 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 - 连续一小时上报失败时，Agent 关闭 Core 并继续重试。恢复后先补报有效积压并取得最新授权，再启动 Core。Agent 自身退出时，Core 继续按有效授权提供代理。概览的「待处理」可查看待确认的节点移除和存档的异常流量批次。
 - `sbc-control status`、`sbc-agent status` 查询状态。服务日志使用 `journalctl -u sbc-control.service`、`journalctl -u sbc-agent.service`、`journalctl -u sbc-core.service`。
 
+## 备份与恢复
+
+`sbc-agent backup` 和 `sbc-control backup` 都生成加密备份，默认从标准输入读取密码。节点端使用默认 Agent 配置时包含 Core 配置，设置了私有 CA 时一并备份。Core 引用的证书、私钥、规则集等独立文件使用可重复的 `--include` 指定。使用自定义 Agent 配置路径时，也通过 `--include` 指定 Core JSON。管理端自动包含订阅入口定义文件、托管证书，以及 `files` 模式下当前生效的证书和私钥。反向代理或证书续签服务的文件按原运维方式备份。
+
+```bash
+sudo sbc-agent backup --output /root/node.sbc \
+  --include /path/to/core-cert.pem --include /path/to/core-key.pem
+sudo sbc-agent restore --input /root/node.sbc --destination /root/node-restore
+```
+
+恢复输出到全新目录。`configuration.json` 是原服务配置，`control.db` 是对应服务的状态库。附加文件在 `files/` 下，`included-files.json` 记录包内路径对应的原路径。迁机时按清单将文件部署到目标路径，给 Agent、Core 或 Control 分别设置原服务需要的属主与访问权限，再运行相应的 `check` 命令。接管原节点身份前先停止旧节点。默认安装的管理端备份由 `sbc-control` 账户执行，输出目录和附加文件需要对该账户分别可写和可读。
+
 ## 公网入口拨测
 
 在 Control 创建专用拨测用户，分配需要检查的节点，建立有效配额并生成订阅。把用户详情地址中的 `selected` 值写到 `server.json` 的 `probe_user_id`，重启 Control。使用反代时，将 `/api/v1/probe/` 一并转发。

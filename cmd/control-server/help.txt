@@ -30,10 +30,11 @@ Sing-box Control · 管理端
       重设管理员密码并使原登录会话失效。账号默认 admin。
   transport rollback [--restart]
       恢复上一份访问配置。加 --restart 时同时通过 systemd 重启服务。
-  backup --output 文件 [--password-file 文件]
-      将配置、运行数据和管理端持有的密钥打包为加密备份。
+  backup --output 文件 [--password-file 文件] [--include 文件 ...]
+      加密备份配置、运行数据、密钥、外部订阅入口文件和当前使用的文件模式证书。
+      可重复使用 --include 加入其他文件。
   restore --input 文件 --destination 新目录 [--password-file 文件]
-      解密备份并恢复到尚不存在的目录。
+      解密备份并恢复到尚不存在的目录，附加文件的原路径见 included-files.json。
   --config 暂存配置 import-settings --restored-state
       在恢复到暂存目录的 v2 数据上保留配置和密钥，将流量历史清零并升级数据库。
   run

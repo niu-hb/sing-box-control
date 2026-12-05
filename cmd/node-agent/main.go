@@ -17,6 +17,7 @@ import (
 )
 
 const defaultConfig = "/etc/sing-box-control/agent.json"
+const defaultCoreConfig = "/etc/sing-box-control/core.json"
 const componentName = "sbc-agent"
 const serviceUnit = componentName + ".service"
 
@@ -61,7 +62,7 @@ func run(args []string) error {
 	}
 	if os.Geteuid() == 0 && *file == defaultConfig {
 		switch args[0] {
-		case "enroll", "backup", "status", "check", "run":
+		case "enroll", "status", "check", "run":
 			return core.RunAs(componentName, original)
 		}
 	}
@@ -71,6 +72,20 @@ func run(args []string) error {
 	}
 	if err := core.Load(*file, &c); err != nil {
 		return err
+	}
+	if args[0] == "backup" {
+		var includes []string
+		db := core.StateStore(c.DataDir, c.SQLite)
+		if *file == defaultConfig {
+			includes = append(includes, defaultCoreConfig)
+			if os.Geteuid() == 0 {
+				db.SnapshotAccount = componentName
+			}
+		}
+		if c.CAFile != "" {
+			includes = append(includes, c.CAFile)
+		}
+		return core.BackupCommand(db, c.DataDir, *file, includes, args[1:])
 	}
 	db, err := core.Open(c.DataDir, c.SQLite)
 	if err != nil {
@@ -100,25 +115,6 @@ func run(args []string) error {
 		return a.Enroll(ctx, *ticket)
 	case "run":
 		return a.Run(ctx)
-	case "backup":
-		f := flag.NewFlagSet("backup", flag.ContinueOnError)
-		output := f.String("output", "", "archive path")
-		passwordFile := f.String("password-file", "-", "private file or - for stdin")
-		if err := f.Parse(args[1:]); err != nil {
-			return err
-		}
-		if *output == "" {
-			return errors.New("specify --output")
-		}
-		secret, err := core.ReadSecret(*passwordFile)
-		if err != nil {
-			return err
-		}
-		if err = core.Backup(db, c.DataDir, *file, *output, secret); err != nil {
-			return err
-		}
-		fmt.Println(*output)
-		return nil
 	}
 	return errors.New("unknown command; see help")
 }

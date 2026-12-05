@@ -20,19 +20,25 @@ const (
 
 // Store runs SQLite with statement batches on stdin. Data and paths never enter a shell.
 type Store struct {
-	Path   string
-	Binary string
+	Path            string
+	Binary          string
+	SnapshotAccount string
 }
 type Row struct {
 	Key   string
 	Value string
 }
 
-func Open(dir, binary string) (Store, error) {
+func StateStore(dir, binary string) Store {
 	s := Store{Path: filepath.Join(dir, "control.db"), Binary: binary}
 	if binary == "" {
 		s.Binary = "sqlite3"
 	}
+	return s
+}
+
+func Open(dir, binary string) (Store, error) {
+	s := StateStore(dir, binary)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return s, err
 	}
@@ -78,14 +84,21 @@ CREATE TABLE IF NOT EXISTS net_latest (node TEXT PRIMARY KEY, source TEXT NOT NU
 
 func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
-func (s Store) run(sql string, jsonMode bool) ([]byte, error) {
+func (s Store) run(sql string, options ...string) ([]byte, error) {
+	return s.runAs("", sql, options...)
+}
+
+func (s Store) runAs(account, sql string, options ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	options := []string{"-batch", "-bail", "-init", os.DevNull}
-	if jsonMode {
-		options = append(options, "-json")
+	args := append([]string{"-batch", "-bail", "-init", os.DevNull}, options...)
+	args = append(args, s.Path)
+	binary := s.Binary
+	if account != "" {
+		args = append([]string{"-u", account, "--", binary}, args...)
+		binary = "/usr/sbin/runuser"
 	}
-	cmd := exec.CommandContext(ctx, s.Binary, append(options, s.Path)...)
+	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Stdin = strings.NewReader(".timeout 5000\nPRAGMA foreign_keys=ON;\nPRAGMA synchronous=FULL;\n" + sql + "\n")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -100,7 +113,7 @@ func (s Store) run(sql string, jsonMode bool) ([]byte, error) {
 }
 
 func (s Store) Write(sql string) error {
-	_, err := s.run("BEGIN IMMEDIATE;\n"+sql+"\nCOMMIT;", false)
+	_, err := s.run("BEGIN IMMEDIATE;\n" + sql + "\nCOMMIT;")
 	return err
 }
 
@@ -117,7 +130,7 @@ func Drop(bucket, key string) string {
 }
 
 func (s Store) Query(sql string, out any) error {
-	b, err := s.run(sql, true)
+	b, err := s.run(sql, "-json")
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
 		return err
 	}
@@ -129,7 +142,7 @@ func (s Store) Rows(bucket string, limit int) ([]Row, error) {
 	if limit > 0 {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	b, err := s.run(q+";", true)
+	b, err := s.run(q+";", "-json")
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
 		return nil, err
 	}
@@ -139,7 +152,7 @@ func (s Store) Rows(bucket string, limit int) ([]Row, error) {
 }
 
 func (s Store) Get(bucket, key string, v any) (bool, error) {
-	b, err := s.run("SELECT key,value FROM records WHERE bucket="+Quote(bucket)+" AND key="+Quote(key)+";", true)
+	b, err := s.run("SELECT key,value FROM records WHERE bucket="+Quote(bucket)+" AND key="+Quote(key)+";", "-json")
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
 		return false, err
 	}
@@ -154,6 +167,6 @@ func (s Store) Snapshot(path string) error {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("snapshot target must not exist")
 	}
-	_, err := s.run("VACUUM INTO "+Quote(path)+";", false)
+	_, err := s.runAs(s.SnapshotAccount, "VACUUM INTO "+Quote(path)+";", "-readonly")
 	return err
 }

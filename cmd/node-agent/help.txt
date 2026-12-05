@@ -20,10 +20,11 @@ Sing-box Control · 节点端
       生成首次使用的配置文件。采集默认 10 秒，上报默认 30 秒。
   enroll [--ticket-file 文件]
       用一次性票据向管理端注册，并保存签发的节点凭据。
-  backup --output 文件 [--password-file 文件]
-      将节点配置、运行数据和节点凭据打包为加密备份。
+  backup --output 文件 [--password-file 文件] [--include 文件 ...]
+      加密备份节点配置、运行数据、注册身份和已配置的私有 CA。使用默认 Agent 配置时同时备份 Core 配置。
+      可重复使用 --include 加入 Core 引用的证书、私钥等外部文件。
   restore --input 文件 --destination 新目录 [--password-file 文件]
-      解密备份并恢复到尚不存在的目录。
+      解密备份并恢复到尚不存在的目录，附加文件的原路径见 included-files.json。
   run
       在前台启动节点端，通常由 systemd 调用。
 

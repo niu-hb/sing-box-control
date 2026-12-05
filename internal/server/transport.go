@@ -192,6 +192,27 @@ type accessFile struct {
 	Previous *core.Transport `json:"previous,omitempty"`
 }
 
+func BackupFiles(cfg core.ServerConfig) ([]string, error) {
+	var files []string
+	if cfg.SubscriptionEndpointsFile != "" {
+		files = append(files, cfg.SubscriptionEndpointsFile)
+	}
+	a := Access{config: cfg}
+	saved := accessFile{Active: cfg.Transport}
+	if err := core.Load(a.settingsPath(), &saved); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if t := saved.Active; t.Mode == "files" {
+		for _, file := range []string{t.Certificate, t.Key} {
+			if err := a.checkPath(file, t.Mode); err != nil {
+				return nil, err
+			}
+			files = append(files, file)
+		}
+	}
+	return files, nil
+}
+
 func (a *Access) settingsPath() string { return filepath.Join(a.config.DataDir, "transport.json") }
 
 func (a *Access) save(state, previous *accessState) error {

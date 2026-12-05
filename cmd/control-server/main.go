@@ -84,6 +84,13 @@ func run(args []string) error {
 	if err := core.Load(*configFile, &c); err != nil {
 		return err
 	}
+	if args[0] == "backup" {
+		includes, err := server.BackupFiles(c)
+		if err != nil {
+			return err
+		}
+		return core.BackupCommand(core.StateStore(c.DataDir, c.SQLite), c.DataDir, *configFile, includes, args[1:])
+	}
 	db, err := core.Open(c.DataDir, c.SQLite)
 	if err != nil {
 		return err
@@ -98,8 +105,6 @@ func run(args []string) error {
 			return errors.New("use admin reset-password")
 		}
 		return account(db, args[2:], true)
-	case "backup":
-		return backup(db, c.DataDir, *configFile, args[1:])
 	case "import-settings":
 		if len(args) != 2 || args[1] != "--restored-state" || *configFile == defaultConfig {
 			return errors.New("use --config with a staging configuration and import-settings --restored-state")
@@ -198,27 +203,6 @@ func configure(configFile string, c core.ServerConfig, args []string) error {
 		return errors.New("configuration already exists")
 	}
 	return core.Save(configFile, c)
-}
-
-func backup(db core.Store, dir, config string, args []string) error {
-	f := flag.NewFlagSet("backup", flag.ContinueOnError)
-	file := f.String("output", "", "archive path")
-	passwordFile := f.String("password-file", "-", "private file or - for stdin")
-	if err := f.Parse(args); err != nil {
-		return err
-	}
-	if *file == "" {
-		return errors.New("specify --output")
-	}
-	secret, err := core.ReadSecret(*passwordFile)
-	if err != nil {
-		return err
-	}
-	if err = core.Backup(db, dir, config, *file, secret); err != nil {
-		return err
-	}
-	fmt.Println(*file)
-	return nil
 }
 
 func restore(args []string) error {
