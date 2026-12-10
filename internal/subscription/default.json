@@ -4,7 +4,12 @@
     "services.googleapis.cn",
     "xn--ngstr-lra8j.com"
   ],
-  "forced_direct_domains": [],
+  "forced_direct_domains": [
+    "www.microsoft.com",
+    "download.windowsupdate.com",
+    "www.apple.com",
+    "icloud.com"
+  ],
   "forced_proxy_ip_cidrs": [
     "1.1.1.1/32",
     "8.8.8.8/32"

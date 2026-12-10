@@ -19,6 +19,10 @@ func (s *Server) previewPolicy(m Model, raw []byte) ([]policyOutput, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Reject conflicting edits without invalidating subscriptions already published before this check.
+	if err := policy.ValidateDomainConflicts(); err != nil {
+		return nil, err
+	}
 	const exampleUUID = "8a16c71c-7399-4614-92f7-474ad5fefa95"
 	var items []subscription.PublishedNode
 	for _, n := range m.Nodes {

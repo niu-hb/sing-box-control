@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -119,6 +120,42 @@ func Parse(raw []byte) (Policy, error) {
 		}
 	}
 	return p, nil
+}
+
+func (p Policy) ValidateDomainConflicts() error {
+	direct, proxy := domainSet(p.ForcedDirectDomains), domainSet(p.ForcedProxyDomains)
+	for _, domain := range p.ForcedProxyDomains {
+		name, _ := Address(domain)
+		if match := matchingSuffix(name, direct); match != "" {
+			return fmt.Errorf("强制直连域名 %s 与强制代理域名 %s 的匹配范围重叠", match, name)
+		}
+	}
+	for _, domain := range p.ForcedDirectDomains {
+		name, _ := Address(domain)
+		if match := matchingSuffix(name, proxy); match != "" {
+			return fmt.Errorf("强制直连域名 %s 与强制代理域名 %s 的匹配范围重叠", name, match)
+		}
+	}
+	return nil
+}
+
+func domainSet(domains []string) map[string]bool {
+	set := make(map[string]bool, len(domains))
+	for _, domain := range domains {
+		name, _ := Address(domain)
+		set[name] = true
+	}
+	return set
+}
+
+func matchingSuffix(domain string, suffixes map[string]bool) string {
+	for domain != "" {
+		if suffixes[domain] {
+			return domain
+		}
+		_, domain, _ = strings.Cut(domain, ".")
+	}
+	return ""
 }
 
 func validRuleSet(name string) bool {
