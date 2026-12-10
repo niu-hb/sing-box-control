@@ -56,7 +56,7 @@ func (a *Agent) Enroll(ctx context.Context, ticketFile string) error {
 		return err
 	}
 	var id protocol.Identity
-	if err = a.request(ctx, "enroll", "", protocol.Enroll{Ticket: ticket}, &id); err != nil {
+	if err = a.request(ctx, "enroll", "", protocol.Enroll{Ticket: ticket}, &id, nil); err != nil {
 		return err
 	}
 	if id.ID == "" || len(id.Token) != 43 {
@@ -65,7 +65,7 @@ func (a *Agent) Enroll(ctx context.Context, ticketFile string) error {
 	return core.Save(filepath.Join(a.Config.DataDir, "identity.json"), id)
 }
 
-func (a *Agent) request(ctx context.Context, route, token string, data, out any) error {
+func (a *Agent) request(ctx context.Context, route, token string, data, out any, authorization *protocol.AuthorizationStatus) error {
 	body, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -77,6 +77,14 @@ func (a *Agent) request(ctx context.Context, route, token string, data, out any)
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if authorization != nil {
+		// A header keeps the strict JSON report schema compatible with older Control versions.
+		value, err := json.Marshal(authorization)
+		if err != nil {
+			return err
+		}
+		req.Header.Set(protocol.AuthorizationStatusHeader, string(value))
 	}
 	response, err := a.client.Do(req)
 	if err != nil {
@@ -181,7 +189,7 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 		}
 	}
 	var response protocol.Sync
-	if err = a.request(ctx, "sync", id.Token, req, &response); err != nil {
+	if err = a.request(ctx, "sync", id.Token, req, &response, &ctl.Authorization); err != nil {
 		return false, err
 	}
 	var ops strings.Builder
@@ -203,7 +211,9 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 	if err = a.DB.Write(ops.String()); err != nil {
 		return false, err
 	}
-	core.StatusSnapshot(map[string]any{"last_sync": now, "hostname": status.Hostname, "stats": status.Stats})
+	defer func() {
+		core.StatusSnapshot(map[string]any{"last_sync": now, "authorization": ctl.Authorization, "hostname": status.Hostname, "stats": status.Stats})
+	}()
 	pending, err := a.DB.Rows("outbox", 1)
 	if err != nil {
 		return false, err
@@ -211,7 +221,8 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 	if response.Desired != nil {
 		if err := a.applyCore(ctx, *response.Desired, ctl, len(pending) > 0); err != nil {
 			log.Printf("core authorization application: %v", err)
-		} else if err := a.DB.Write(core.Put("local", "core_control", *ctl)); err != nil {
+		}
+		if err := a.DB.Write(core.Put("local", "core_control", *ctl)); err != nil {
 			return false, err
 		}
 	}
@@ -232,6 +243,10 @@ func (a *Agent) Status() (map[string]any, error) {
 	if _, err = a.DB.Get("local", "last_sync", &last); err != nil {
 		return nil, err
 	}
+	var ctl coreControl
+	if _, err := a.DB.Get("local", "core_control", &ctl); err != nil {
+		return nil, err
+	}
 	pending := strconv.Itoa(len(rows))
 	if len(rows) == protocol.MaxBatches {
 		pending += "+"
@@ -239,7 +254,7 @@ func (a *Agent) Status() (map[string]any, error) {
 	managed, err := a.coreStatus(context.Background())
 	return map[string]any{
 		"id": id.ID, "version": core.Version, "manager_url": a.Config.ManagerURL,
-		"pending_batches": pending, "last_sync": last, "sample": status,
+		"pending_batches": pending, "last_sync": last, "authorization": ctl.Authorization, "sample": status,
 		"core_online": err == nil, "applied": managed.Revision, "inbounds": managed.Inbounds,
 	}, nil
 }

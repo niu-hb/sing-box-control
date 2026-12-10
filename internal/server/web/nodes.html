@@ -3,20 +3,21 @@
 <nav class="selection-tabs" aria-label="节点范围"><a href="{{.Base}}nodes"{{if not .ShowArchived}} aria-current="true"{{end}}>当前节点</a><a href="?archived=1"{{if .ShowArchived}} aria-current="true"{{end}}>已归档</a></nav>
 <div class="card">
 {{if not .ShowArchived}}<form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>节点别名<input name="name" placeholder="可选，默认用系统主机名" maxlength="120"></label><button class="primary" name="action" value="node-create">注册节点并签发票据</button></form>{{end}}
-<div class="scroll"><table><thead><tr><th>节点</th><th>Agent</th><th>最后心跳</th><th>Core</th><th>授权</th><th>公网拨测</th><th>网卡流量</th></tr></thead><tbody>
-{{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{.AgentState}}</td><td>{{stamp .Heartbeat}}</td><td>{{.CoreState}}</td><td>{{.AuthorizationState}}</td><td>{{.ProbeSummary}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
-{{else}}<tr><td colspan="7" class="empty">{{if $.ShowArchived}}暂无已归档节点。{{else}}还没有注册节点。{{end}}</td></tr>{{end}}</tbody></table></div></div>
+<div class="scroll"><table><thead><tr><th>节点</th><th>Agent</th><th>最近上报成功</th><th>Core</th><th>授权</th><th>最近授权生效</th><th>公网拨测</th><th>网卡流量</th></tr></thead><tbody>
+{{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{.AgentState}}</td><td>{{stamp .Heartbeat}}</td><td>{{.CoreState}}</td><td{{if .AuthorizationAlert}} class="danger"{{end}}>{{.AuthorizationState}}</td><td>{{stamp .Authorization.LastAppliedAt}}</td><td>{{.ProbeSummary}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
+{{else}}<tr><td colspan="8" class="empty">{{if $.ShowArchived}}暂无已归档节点。{{else}}还没有注册节点。{{end}}</td></tr>{{end}}</tbody></table></div></div>
 {{range .Nodes}}{{if eq .ID $.Selected}}{{$host := .}}
 <div class="record-layout">
 <div class="card record-card"><h2>{{.DisplayName}}</h2>
 {{if not .Heartbeat.IsZero}}<p class="subtext">节点已应用版本 <strong>{{.Applied}}</strong> · 面板目标版本 <strong>{{.DesiredRevision}}</strong></p>{{end}}
+{{if .AuthorizationAlert}}<p class="warning" role="status">授权版本 {{.Authorization.FailedRevision}} 已连续应用失败 {{.Authorization.ConsecutiveFailures}} 次。请查看节点 Agent 日志。</p>{{end}}
 <div class="endpoint-grid">
 <label>节点 ID<input readonly value="{{.ID}}"></label>
 <label>系统主机名<input readonly value="{{with .Status.Hostname}}{{.}}{{else}}—{{end}}"></label>
 <label>上报来源 IP<input readonly value="{{with .ReportIP}}{{.}}{{else}}—{{end}}"></label>
 <label>网卡 IP<input readonly value="{{range .Status.IPs}}{{.}} {{else}}—{{end}}"></label>
 </div>
-<p class="subtext">网卡采集 {{stamp .Status.SampledAt}} · 用户统计 {{.Status.Stats}} · 最后成功采样 {{stamp .Status.LastStatsAt}} · {{.Status.Apply}}</p>
+<p class="subtext">网卡采集 {{stamp .Status.SampledAt}} · 用户统计 {{.Status.Stats}} · 最后成功采样 {{stamp .Status.LastStatsAt}}{{if and .Status.Apply (ne .Status.Apply "已生效")}} · {{.Status.Apply}}{{end}}</p>
 {{if not .Heartbeat.IsZero}}<p class="subtext">上次上报确认后待传 {{if and (not .Status.PendingExact) .Status.Pending}}至少 {{end}}{{.Status.Pending}} 批{{if .BacklogAge}} · 最老已积压 {{.BacklogAge}}{{end}}</p>{{end}}
 {{if .Archived}}
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">

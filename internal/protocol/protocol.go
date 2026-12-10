@@ -57,6 +57,14 @@ type Report struct {
 	Applied         uint64
 	Batches         []Batch
 }
+
+const AuthorizationStatusHeader = "SBC-Authorization-Status"
+
+type AuthorizationStatus struct {
+	LastAppliedAt       time.Time `json:",omitzero"`
+	FailedRevision      uint64    `json:",omitempty"`
+	ConsecutiveFailures uint64    `json:",omitempty"`
+}
 type User struct {
 	ID          string
 	Credentials map[string]string

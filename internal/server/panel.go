@@ -22,6 +22,7 @@ type nodeView struct {
 	Online                                    bool
 	RX, TX                                    uint64
 	AgentState, CoreState, AuthorizationState string
+	AuthorizationAlert                        bool
 	ProbeSummary, BacklogAge                  string
 	PublicEndpoints                           []publicEndpointView
 }
@@ -62,6 +63,7 @@ type pageView struct {
 	NewUserPlan                                           trafficPlan
 	RuleHistory                                           []uint64
 	PendingNodes                                          int
+	AuthorizationAlerts                                   int
 	PanelURL                                              string
 	Base, CSRF, Revealed, Notice, PendingURL, Fingerprint string
 	PendingSubscriptionURL                                string

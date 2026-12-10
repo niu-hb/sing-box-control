@@ -26,9 +26,11 @@ const finalCollectionTimeout = 20 * time.Second
 var errCoreUnavailable = errors.New("core management socket unavailable")
 
 type coreControl struct {
-	LastSuccess time.Time
-	Recovery    bool
-	Stopped     uint64
+	LastSuccess               time.Time
+	Recovery                  bool
+	Stopped                   uint64
+	Authorization             protocol.AuthorizationStatus
+	FailedAuthorizationDigest string `json:",omitempty"`
 }
 
 func coreHTTP(socket string) *http.Client {
@@ -155,7 +157,10 @@ func (a *Agent) acknowledgeCoreCounters(ctx context.Context, ack protocol.CoreCo
 	return nil
 }
 
-func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreControl, hasBacklog bool) error {
+func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreControl, hasBacklog bool) (err error) {
+	if !want.Stopped && !(ctl.Recovery && hasBacklog) {
+		defer func() { ctl.recordAuthorizationResult(want, err) }()
+	}
 	if want.Revision == 0 || want.Digest != protocol.UserDigest(want.Users) {
 		return errors.New("invalid core authorization snapshot")
 	}
@@ -167,6 +172,7 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 			}
 			ctl.Stopped = want.Revision
 		}
+		ctl.clearAuthorizationFailures()
 		return nil
 	}
 	if ctl.Recovery && hasBacklog {
@@ -190,14 +196,44 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 		if err := a.coreRequest(ctx, http.MethodPut, "/authorization", payload, nil); err != nil {
 			return err
 		}
+		ctl.Authorization.LastAppliedAt = time.Now().UTC()
+	} else {
+		ctl.observeAuthorization(status)
 	}
 	ctl.Recovery, ctl.Stopped = false, 0
 	return nil
 }
 
+func (ctl *coreControl) clearAuthorizationFailures() {
+	ctl.Authorization.FailedRevision, ctl.Authorization.ConsecutiveFailures = 0, 0
+	ctl.FailedAuthorizationDigest = ""
+}
+
+func (ctl *coreControl) recordAuthorizationResult(want protocol.Desired, err error) {
+	status := &ctl.Authorization
+	if err == nil {
+		ctl.clearAuthorizationFailures()
+		return
+	}
+	if status.FailedRevision != want.Revision || ctl.FailedAuthorizationDigest != want.Digest {
+		status.FailedRevision, status.ConsecutiveFailures = want.Revision, 0
+		ctl.FailedAuthorizationDigest = want.Digest
+	}
+	status.ConsecutiveFailures++
+}
+
+func (ctl *coreControl) observeAuthorization(status protocol.CoreStatus) {
+	// Core can finish applying a snapshot even if its response was lost.
+	if ctl.Authorization.FailedRevision != 0 && status.Revision == ctl.Authorization.FailedRevision && status.Digest == ctl.FailedAuthorizationDigest {
+		ctl.Authorization.LastAppliedAt = time.Now().UTC()
+		ctl.clearAuthorizationFailures()
+	}
+}
+
 func (a *Agent) managedReport(ctx context.Context, ctl *coreControl, req *protocol.Report) {
 	status, err := a.coreStatus(ctx)
 	if err == nil {
+		ctl.observeAuthorization(status)
 		req.CoreRunning = true
 		if status.Revision != 0 {
 			req.Status.Apply = "已生效"
@@ -282,7 +318,8 @@ func (a *Agent) recoverCoreWithinGrace(ctx context.Context, ctl *coreControl) er
 	if err != nil || !found || cached.Stopped {
 		return err
 	}
-	return a.applyCore(ctx, cached, ctl, false)
+	applyErr := a.applyCore(ctx, cached, ctl, false)
+	return errors.Join(applyErr, a.DB.Write(core.Put("local", "core_control", *ctl)))
 }
 
 func (a *Agent) coreTimeout(ctx context.Context, ctl *coreControl) error {

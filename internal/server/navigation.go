@@ -221,6 +221,9 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 			node.Status.Stats = "统计数据已过期"
 		}
 		item := s.nodeDiagnostics(node, now)
+		if item.AuthorizationAlert {
+			view.AuthorizationAlerts++
+		}
 		if item.Online {
 			view.Online++
 		}

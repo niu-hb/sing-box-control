@@ -10,6 +10,7 @@
 <article><p>代理发送</p><strong>{{bytes (index .ProxyTotal 1)}}</strong><div class="metric-line up"></div></article>
 </div>
 {{if .PendingNodes}}<p class="notice">{{.PendingNodes}} 个节点尚未应用最新用户配置。可前往节点详情查看应用状态。</p>{{end}}
+{{if .AuthorizationAlerts}}<p class="warning" role="status">{{.AuthorizationAlerts}} 个节点持续应用授权失败。<a href="{{.Base}}nodes">查看节点</a></p>{{end}}
 <div class="trend-grid">
 <div class="card trend-card"><div class="trend-heading"><h2>网卡流量</h2><p class="subtext">近 7 天 · UTC</p></div>{{template "traffic-series" .Week}}</div>
 <div class="card trend-card"><div class="trend-heading"><h2>sing-box 代理流量</h2><p class="subtext">近 7 天 · UTC</p></div>{{template "traffic-series" .ProxyWeek}}</div>

@@ -23,6 +23,7 @@ type Node struct {
 	AppliedInbounds                                   map[string]string
 	Interval                                          int
 	Status                                            protocol.Status
+	Authorization                                     protocol.AuthorizationStatus `json:",omitzero"`
 	Endpoints                                         []subscription.Endpoint
 }
 

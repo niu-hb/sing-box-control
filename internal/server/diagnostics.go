@@ -18,6 +18,8 @@ type userNodeAccess struct {
 	ID, Name, State string
 }
 
+const authorizationAlertFailures = 3
+
 func (s *Server) nodeDiagnostics(n Node, now time.Time) nodeView {
 	view := nodeView{Node: n, Online: s.nodeOnline(n, now)}
 	switch {
@@ -46,6 +48,11 @@ func (s *Server) nodeDiagnostics(n Node, now time.Time) nodeView {
 		}
 	default:
 		view.CoreState, view.AuthorizationState = "未运行或不可达", "待确认"
+	}
+	if s.agentOnline(n, now) && !n.StopRequested && !n.CoreStopped && n.DesiredRevision != 0 &&
+		n.Authorization.FailedRevision == n.DesiredRevision && n.Authorization.ConsecutiveFailures >= authorizationAlertFailures {
+		view.AuthorizationAlert = true
+		view.AuthorizationState = "授权持续应用失败"
 	}
 	if n.Status.Pending > 0 && !n.Status.OldestUnsent.IsZero() {
 		view.BacklogAge = max(0, now.Sub(n.Status.OldestUnsent)).Truncate(time.Second).String()

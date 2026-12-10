@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 )
 
 var idPattern = regexp.MustCompile(`^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$`)
+
+const maxAuthorizationStatusHeaderBytes = 256
 
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAttempt(r, "enroll") {
@@ -96,6 +99,7 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 			m.log("节点凭证完成轮换 " + n.Name)
 		}
 		n.Heartbeat, n.Interval, n.Status = now, req.Interval, req.Status
+		n.Authorization = readAuthorizationStatus(r)
 		n.ReportIP = remote(r)
 		n.Applied = req.Applied
 		n.AppliedInbounds = req.AppliedInbounds
@@ -115,6 +119,15 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Error(w, "invalid credential", 401)
+}
+
+func readAuthorizationStatus(r *http.Request) protocol.AuthorizationStatus {
+	var status protocol.AuthorizationStatus
+	value := r.Header.Get(protocol.AuthorizationStatusHeader)
+	if len(value) <= maxAuthorizationStatusHeaderBytes && json.Unmarshal([]byte(value), &status) == nil {
+		return status
+	}
+	return protocol.AuthorizationStatus{}
 }
 
 func validReport(r protocol.Report) bool {
