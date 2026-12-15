@@ -313,7 +313,7 @@ sqlite3 -batch -json :memory: 'SELECT 1;' >/dev/null || fail 'SQLite CLI 须支�
 
 work=$(mktemp -d)
 transaction=0
-was_active=0 was_enabled=0 core_was_active=0
+was_active=0 was_enabled=0 core_was_active=0 fresh_server_state=0
 rollback_paths=()
 unit_path=/etc/systemd/system/$unit
 core_unit_path=/etc/systemd/system/$core_unit
@@ -335,6 +335,8 @@ rollback_runtime() {
       rm -f -- "$path" || failed=1
     fi
   done
+  # Leftover administrator or listener settings would block or override a retried first install.
+  if (( fresh_server_state )); then find "$state" -mindepth 1 -delete || failed=1; fi
   rm -f -- "$bin_dir/$binary.new" || failed=1
   if (( manage_core )); then rm -f -- "$bin_dir/$core_binary.new" || failed=1; fi
   systemctl daemon-reload || failed=1
@@ -439,6 +441,7 @@ fi
 
 if ! id "$account" >/dev/null 2>&1; then useradd --system --user-group --shell /usr/sbin/nologin "$account"; fi
 install -d -m 0755 /etc/sing-box-control "$bin_dir" /usr/local/bin
+if [[ $role == server && ! -f $conf ]] && { [[ ! -d $state ]] || [[ -z $(ls -A -- "$state") ]]; }; then fresh_server_state=1; fi
 install -d -m 0700 -o "$account" -g "$account" "$state"
 app="$work/package/$binary"
 as_role() {
@@ -496,7 +499,9 @@ if (( manage_core )); then
   if [[ $version != latest ]]; then
     [[ $("$work/package/sbc-core" version -n) == "$version" ]] || fail 'Core 发布版本与所选版本不符'
   fi
-  install -d -m 0755 /etc/polkit-1/rules.d /usr/local/share/doc/sbc-core
+  # Keep the distribution's restricted mode when the polkit directory already exists.
+  [[ -d /etc/polkit-1/rules.d ]] || install -d -m 0755 /etc/polkit-1/rules.d
+  install -d -m 0755 /usr/local/share/doc/sbc-core
   core_candidate=$core_target
   if [[ -n $core_config ]]; then
     core_candidate="$work/core.json"
