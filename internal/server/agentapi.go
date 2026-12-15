@@ -19,6 +19,12 @@ var idPattern = regexp.MustCompile(`^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}
 
 const maxAuthorizationStatusHeaderBytes = 384
 
+const (
+	maxTrafficDelta = 1 << 50
+	// vnStat reports lifetime totals, which can exceed any plausible sampling delta.
+	maxTrafficTotal = 1 << 56
+)
+
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAttempt(r, "enroll") {
 		http.Error(w, "rate limited", 429)
@@ -191,7 +197,11 @@ func batchProblem(b protocol.Batch) string {
 		return "采样时间或批次大小无效"
 	}
 	for _, t := range b.Traffic {
-		if len(t.Subject) > 120 || len(t.Period) > 64 || t.RX > 1<<50 || t.TX > 1<<50 {
+		limit := uint64(maxTrafficDelta)
+		if t.Source == "vnstat" {
+			limit = maxTrafficTotal
+		}
+		if len(t.Subject) > 120 || len(t.Period) > 64 || t.RX > limit || t.TX > limit {
 			return "流量字段超出支持范围"
 		}
 		switch t.Source {
