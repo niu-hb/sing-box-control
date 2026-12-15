@@ -7,7 +7,7 @@
 <dl>
 <div><dt><code>listen</code> 与 <code>public_url</code></dt><dd>前者是管理端实际监听地址，后者用于生成订阅及规则集链接。由反向代理终止 HTTPS 时，可让管理端用 HTTP 监听回环地址，对外地址填写客户端实际访问的 HTTPS 地址。</dd></div>
 <div><dt><code>trusted_proxies</code></dt><dd>填写代理连接管理端时使用的 IP 网段。由代理覆盖 <code>X-Forwarded-Proto</code>，让管理端识别外部 HTTPS。</dd></div>
-<div><dt><code>mode</code> 与 <code>certificate_roots</code></dt><dd>管理端直接使用证书文件提供 HTTPS 时，选择 <code>files</code>，并将证书和私钥所在目录列入 <code>certificate_roots</code>。通过页面下载的文件是公开证书。</dd></div>
+<div><dt><code>mode</code> 与 <code>certificate_roots</code></dt><dd>管理端直接使用证书文件提供 HTTPS 时，选择 <code>files</code>，并将证书和私钥所在目录列入 <code>certificate_roots</code>。<a href="{{.Base}}certificate">下载当前公开证书</a>，仅在管理端直接提供 HTTPS 时可用。</dd></div>
 <div><dt><code>panel_path</code> 与 <code>subscription_path</code></dt><dd>控制面板和订阅的前缀。反代还需转发 <code>/api/v1/agent/</code>、<code>/rulesets/</code> 及 <code>/assets/error.css</code>。启用公网拨测时还需转发 <code>/api/v1/probe/</code>。修改订阅前缀后更新客户端地址，原令牌可继续使用。</dd></div>
 </dl>
 </article>
@@ -44,7 +44,7 @@
 <article class="card tools">
 <h2><a href="{{.Base}}rules">编辑与发布订阅规则</a></h2>
 <p>在左栏编辑 JSON 草稿，使用顶部「校验并保存草稿」生成右栏预览。可切换 sing-box JSON、Mihomo / Clash YAML 或 Base64，预览使用示例凭据。</p>
-<p>「发布已保存草稿」会发布最近一次成功保存的内容。客户端下次刷新订阅时获取新规则。恢复历史版本或内置默认也会产生新的发布版本。</p>
+<p>「发布草稿」会发布最近一次成功保存的内容。客户端下次刷新订阅时获取新规则。恢复历史版本或内置默认也会产生新的发布版本。</p>
 </article>
 <article class="card tools">
 <h2><a href="{{.Base}}audit">登录、排查与恢复</a></h2>

@@ -305,10 +305,6 @@ func (s *Server) tidy(ctx context.Context) {
 	}
 }
 
-func (s *Server) panelURL(t core.Transport) string {
-	return core.URL(t.PublicURL, route(t.PanelPath, core.DefaultPanelPath))
-}
-
 func bearer(r *http.Request) string {
 	value := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if len(value) != 43 {

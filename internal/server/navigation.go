@@ -122,9 +122,6 @@ func (s *Server) loadPanelPage(view *pageView) error {
 	if view.Page.Path == "help" {
 		return nil
 	}
-	if view.Page.Path == "transport" {
-		return s.loadTransportPage(view)
-	}
 
 	m, err := model(s.db)
 	if err != nil {
@@ -157,24 +154,6 @@ func (s *Server) loadPanelPage(view *pageView) error {
 		view.Audit = m.Audit
 	}
 	return err
-}
-
-func (s *Server) loadTransportPage(view *pageView) error {
-	view.Transport = s.access.Current()
-	view.PanelURL = s.panelURL(view.Transport)
-	view.Details = s.access.Details()
-
-	var pending core.Transport
-	exists, err := s.db.Get("transport", "pending", &pending)
-	if err != nil || !exists {
-		return err
-	}
-	view.PendingURL = s.panelURL(pending)
-	view.PendingSubscriptionURL = core.URL(pending.PublicURL, route(pending.SubscriptionPath, core.DefaultSubscriptionPath))
-	if state, err := s.access.validate(pending); err == nil && state.Certificate != nil {
-		view.Fingerprint = core.Digest(string(state.Certificate.Certificate[0]))
-	}
-	return nil
 }
 
 func (s *Server) loadTrafficPage(view *pageView, m Model) error {

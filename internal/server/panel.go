@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -65,9 +63,7 @@ type pageView struct {
 	RuleHistory                                           []uint64
 	PendingNodes                                          int
 	AuthorizationAlerts                                   int
-	PanelURL                                              string
-	Base, CSRF, Revealed, Notice, PendingURL, Fingerprint string
-	PendingSubscriptionURL                                string
+	Base, CSRF, Revealed, Notice                          string
 	Secure                                                bool
 	Nodes                                                 []nodeView
 	Users                                                 []userView
@@ -76,8 +72,6 @@ type pageView struct {
 	Draft, DraftDigest                                    string
 	DraftRejected                                         bool
 	Audit                                                 []string
-	Transport                                             core.Transport
-	Details                                               map[string]any
 }
 
 func (s *Server) totals() (map[string][2]uint64, map[string][2]uint64, error) {
@@ -108,16 +102,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
-	var err error
-	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		err = r.ParseMultipartForm(2 << 20)
-		if r.MultipartForm != nil {
-			defer r.MultipartForm.RemoveAll()
-		}
-	} else {
-		err = r.ParseForm()
-	}
-	if err != nil {
+	if err := r.ParseForm(); err != nil {
 		http.Error(w, "无效表单", 400)
 		return
 	}
@@ -133,28 +118,6 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 	destination := panelActionDestination(act)
 	if destination == "" {
 		http.Error(w, "未知操作", http.StatusBadRequest)
-		return
-	}
-	if destination == "transport" {
-		if act != "transport-discard" && (!s.allowAttempt(r, "transport") || !core.VerifyPassword(admin.Hash, r.PostForm.Get("password"))) {
-			http.Error(w, "密码校验失败或请求过于频繁", http.StatusForbidden)
-			return
-		}
-		if err = s.transportAction(r, act); err != nil {
-			s.redirectWithFeedback(w, r, destination, panelFeedback{Notice: err.Error()})
-			return
-		}
-		result := panelFeedback{Notice: "访问设置已更新"}
-		if act == "transport-discard" {
-			result.Notice = "已撤销待应用设置"
-		}
-		if act == "transport-apply" {
-			// The original listener may be gone by the time the browser follows a redirect.
-			page, _ := findPanelPage(destination)
-			s.show(w, r, se, page, result)
-			return
-		}
-		s.redirectWithFeedback(w, r, destination, result)
 		return
 	}
 	notice, secret, err := s.update(r.PostForm, act, admin.Username)
@@ -395,114 +358,13 @@ func (s *Server) updateRules(m *Model, form url.Values, act string) (string, err
 	return core.Put("rules", fmt.Sprintf("%020d", m.Rules.Revision), m.Rules.Published), nil
 }
 
-func (s *Server) transportAction(r *http.Request, act string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var t core.Transport
-	if act == "transport-discard" {
-		m, err := model(s.db)
-		if err != nil {
-			return err
-		}
-		m.log("撤销待应用设置")
-		return s.db.Write(core.Drop("transport", "pending") + modelSQL(m))
-	}
-	if act == "transport-apply" {
-		ok, err := s.db.Get("transport", "pending", &t)
-		if err != nil || !ok {
-			return errors.New("没有可应用的配置")
-		}
-		next, err := s.access.validate(t)
-		if err != nil {
-			return err
-		}
-		result := make(chan error, 1)
-		select {
-		case s.access.changes <- accessRequest{next, result}:
-		case <-r.Context().Done():
-			return r.Context().Err()
-		}
-		if err = <-result; err != nil {
-			return errors.New("新监听启动失败，已尝试恢复原入口")
-		}
-		m, err := model(s.db)
-		if err != nil {
-			return err
-		}
-		m.log("应用访问入口 " + t.Mode)
-		return s.db.Write(modelSQL(m) + core.Drop("transport", "pending"))
-	}
-	if act != "transport-stage" {
-		return errors.New("未知访问操作")
-	}
-	t = core.Transport{Mode: r.PostForm.Get("mode"), Listen: r.PostForm.Get("listen"), PublicURL: r.PostForm.Get("public_url"),
-		Certificate: r.PostForm.Get("certificate"), Key: r.PostForm.Get("key"),
-		PanelPath: r.PostForm.Get("panel_path"), SubscriptionPath: r.PostForm.Get("subscription_path")}
-	if err := normalizeRoutes(&t); err != nil {
-		return err
-	}
-	switch t.Mode {
-	case "http":
-		t.Certificate, t.Key = "", ""
-	case "self-signed":
-		if err := s.access.generate(&t); err != nil {
-			return errors.New("自签证书生成失败")
-		}
-	case "uploaded":
-		host := r.Host
-		if h, _, err := net.SplitHostPort(r.Host); err == nil {
-			host = h
-		}
-		local := core.Loopback(remote(r)) && (core.Loopback(host) || host == "localhost") && r.Header.Get("X-Forwarded-Proto") == ""
-		if !s.protected(r) && !local {
-			return errors.New("请从 HTTPS 或本机回环上传私钥")
-		}
-		cert, err := formFile(r, "cert_upload")
-		if err != nil {
-			return err
-		}
-		key, err := formFile(r, "key_upload")
-		if err != nil {
-			return err
-		}
-		if err = s.access.savePair(&t, cert, key); err != nil {
-			return errors.New("证书保存失败")
-		}
-	}
-	if _, err := s.access.validate(t); err != nil {
-		return err
-	}
-	return s.db.Write(core.Put("transport", "pending", t))
-}
-
-func formFile(r *http.Request, name string) ([]byte, error) {
-	f, _, err := r.FormFile(name)
-	if err != nil {
-		return nil, errors.New("请提供证书和私钥")
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 1<<20+1))
-	if err != nil || len(b) > 1<<20 {
-		return nil, errors.New("证书文件无效或过大")
-	}
-	return b, nil
-}
-
 func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.authenticated(r); !ok {
 		http.Error(w, "请登录", 401)
 		return
 	}
-	t := s.access.Current()
-	if r.URL.Query().Get("pending") == "1" {
-		ok, _ := s.db.Get("transport", "pending", &t)
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-	}
-	state, err := s.access.validate(t)
-	if err != nil || state.Certificate == nil {
+	state := s.access.active.Load()
+	if state.Certificate == nil {
 		http.NotFound(w, r)
 		return
 	}

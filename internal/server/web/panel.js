@@ -47,15 +47,6 @@ if (ruleFormat) {
   update();
 }
 
-const transport = document.querySelector(".transport select[name=mode]");
-if (transport) {
-  const update = () => document.querySelectorAll("[data-mode]").forEach((field) => {
-    field.hidden = field.dataset.mode !== transport.value;
-    field.querySelector("input").disabled = field.hidden;
-  });
-  transport.addEventListener("change", update);
-  update();
-}
 document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
   const operation = plan.querySelector("[name=traffic_operation]");
   const mode = plan.querySelector("[name=traffic_mode]");

@@ -10,7 +10,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -24,10 +23,8 @@ import (
 )
 
 type Access struct {
-	db      core.Store
-	config  core.ServerConfig
-	active  atomic.Pointer[accessState]
-	changes chan accessRequest
+	config core.ServerConfig
+	active atomic.Pointer[accessState]
 }
 
 type accessState struct {
@@ -35,13 +32,8 @@ type accessState struct {
 	Certificate *tls.Certificate
 }
 
-type accessRequest struct {
-	next   *accessState
-	result chan error
-}
-
-func AccessSetup(db core.Store, cfg core.ServerConfig) (*Access, error) {
-	a := &Access{db: db, config: cfg, changes: make(chan accessRequest)}
+func AccessSetup(cfg core.ServerConfig) (*Access, error) {
+	a := &Access{config: cfg}
 	var saved accessFile
 	err := core.Load(a.settingsPath(), &saved)
 	first := errors.Is(err, os.ErrNotExist)
@@ -215,13 +207,6 @@ func BackupFiles(cfg core.ServerConfig) ([]string, error) {
 
 func (a *Access) settingsPath() string { return filepath.Join(a.config.DataDir, "transport.json") }
 
-func (a *Access) save(state, previous *accessState) error {
-	if err := core.Save(a.settingsPath(), accessFile{Active: state.Transport, Previous: &previous.Transport}); err != nil {
-		return err
-	}
-	return nil
-}
-
 func (a *Access) listener(handler http.Handler, state *accessState) (*http.Server, net.Listener, error) {
 	listener, err := net.Listen("tcp", state.Transport.Listen)
 	if err != nil {
@@ -230,19 +215,9 @@ func (a *Access) listener(handler http.Handler, state *accessState) (*http.Serve
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10}
 	if state.Certificate != nil {
 		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			cert := a.active.Load().Certificate
-			if cert == nil {
-				return state.Certificate, nil
-			}
-			return cert, nil
+			return a.active.Load().Certificate, nil
 		}}
-		listener = newHTTPSListener(listener, srv.TLSConfig, func() string {
-			current := a.Current().PublicURL
-			if strings.HasPrefix(current, "https://") {
-				return current
-			}
-			return state.Transport.PublicURL
-		})
+		listener = newHTTPSListener(listener, srv.TLSConfig, func() string { return a.Current().PublicURL })
 	}
 	return srv, listener, nil
 }
@@ -264,47 +239,6 @@ func (a *Access) run(ctx context.Context, handler http.Handler) error {
 			return srv.Shutdown(finish)
 		case err = <-done:
 			return err
-		case change := <-a.changes:
-			next := change.next
-			sameListener := state.Transport.Listen == next.Transport.Listen && (state.Certificate == nil) == (next.Certificate == nil)
-			if sameListener {
-				if err = a.save(next, state); err == nil {
-					state = next
-					a.active.Store(next)
-					a.publishStatus()
-				}
-				change.result <- err
-				continue
-			}
-			_ = listener.Close()
-			<-done
-			nextSrv, nextListener, newErr := a.listener(handler, next)
-			if newErr == nil {
-				newErr = a.save(next, state)
-				if newErr != nil {
-					_ = nextListener.Close()
-				}
-			}
-			if newErr != nil {
-				nextSrv, nextListener, err = a.listener(handler, state)
-				if err != nil {
-					change.result <- newErr
-					return fmt.Errorf("cannot restore listener: %w", err)
-				}
-			} else {
-				state = next
-				a.active.Store(next)
-				a.publishStatus()
-			}
-			old := srv
-			go func() {
-				finish, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_ = old.Shutdown(finish)
-			}()
-			srv, listener = nextSrv, nextListener
-			go serve(srv, listener, done)
-			change.result <- newErr
 		}
 	}
 }
@@ -351,6 +285,7 @@ func RollbackConfig(db core.Store, c core.ServerConfig) error {
 	}
 	return db.Write(core.Drop("transport", "pending"))
 }
+
 func (a *Access) Details() map[string]any {
 	active := a.active.Load()
 	d := map[string]any{"mode": active.Transport.Mode, "listen": active.Transport.Listen, "public_url": active.Transport.PublicURL}

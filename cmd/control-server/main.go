@@ -127,7 +127,7 @@ func run(args []string) error {
 		}
 		return nil
 	case "status", "check", "run":
-		access, err := server.AccessSetup(db, c)
+		access, err := server.AccessSetup(c)
 		if err != nil {
 			return err
 		}

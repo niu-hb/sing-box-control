@@ -14,7 +14,6 @@
 {{else if eq .Page.Path "nodes"}}{{template "nodes" .}}
 {{else if eq .Page.Path "users"}}{{if .Period}}{{template "user-traffic" .}}{{else}}{{template "users" .}}{{end}}
 {{else if eq .Page.Path "rules"}}{{template "rules" .}}
-{{else if eq .Page.Path "transport"}}{{template "transport" .}}
 {{else if eq .Page.Path "audit"}}{{template "audit" .}}
 {{else if eq .Page.Path "help"}}{{template "help" .}}{{end}}
 
