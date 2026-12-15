@@ -26,6 +26,9 @@ func (s *Server) previewPolicy(m Model, raw []byte) ([]policyOutput, error) {
 	const exampleUUID = "8a16c71c-7399-4614-92f7-474ad5fefa95"
 	var items []subscription.PublishedNode
 	for _, n := range m.Nodes {
+		if n.Archived {
+			continue
+		}
 		for _, e := range n.Endpoints {
 			if !e.Published {
 				continue
@@ -34,7 +37,7 @@ func (s *Server) previewPolicy(m Model, raw []byte) ([]policyOutput, error) {
 			if e.Obfs != nil {
 				e.Obfs = &subscription.Obfuscation{Type: e.Obfs.Type, Password: "example"}
 			}
-			items = append(items, subscription.PublishedNode{Hostname: n.Name, Endpoint: e})
+			items = append(items, subscription.PublishedNode{Hostname: n.DisplayName(), Endpoint: e})
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {

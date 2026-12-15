@@ -61,7 +61,7 @@ func (s *Server) updateUser(m *Model, id string, form url.Values, act string, no
 	case "user-disable-subscription":
 		u.SubscriptionHash, u.SubscriptionCiphertext = "", ""
 	case "user-credential":
-		return s.protocolCredential(u, form.Get("protocol"))
+		secret, err = s.protocolCredential(u, form.Get("protocol"))
 	case "user-subscription":
 		if !u.Enabled {
 			return "", errors.New("请先启用用户")
@@ -100,6 +100,8 @@ func (s *Server) updateUser(m *Model, id string, form url.Values, act string, no
 	switch act {
 	case "user-archive":
 		m.log("归档用户 " + u.Name)
+	case "user-credential":
+		m.log("查看用户接入凭据 " + u.Name + " · " + form.Get("protocol"))
 	case "user-restore":
 		m.log("恢复用户 " + u.Name)
 	default:

@@ -296,7 +296,7 @@ func panelActionDestination(action string) string {
 func (s *Server) redirectWithFeedback(w http.ResponseWriter, r *http.Request, destination string, result panelFeedback) {
 	s.rememberFeedback(r, destination, result)
 	query := url.Values{}
-	if strings.HasSuffix(r.PostForm.Get("action"), "-archive") {
+	if r.PostForm.Get("action") == "user-archive" {
 		query.Set("archived", "1")
 	}
 	if destination == "nodes" || destination == "users" {
