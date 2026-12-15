@@ -129,6 +129,7 @@ func (s *Server) loadPanelPage(view *pageView) error {
 	}
 	switch view.Page.Path {
 	case "overview":
+		view.CertificateWarning = s.access.certificateWarning(time.Now())
 		if err := s.loadRejectedBatches(view, m); err != nil {
 			return err
 		}

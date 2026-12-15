@@ -62,6 +62,7 @@ type pageView struct {
 	NewUserPlan                                           trafficPlan
 	RuleHistory                                           []uint64
 	PendingNodes                                          int
+	CertificateWarning                                    string
 	AuthorizationAlerts                                   int
 	Base, CSRF, Revealed, Notice                          string
 	Secure                                                bool

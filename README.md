@@ -67,6 +67,16 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 - 连续一小时上报失败时，Agent 关闭 Core 并继续重试。恢复后先补报有效积压并取得最新授权，再启动 Core。Agent 自身退出时，Core 继续按有效授权提供代理。概览的「待处理」可查看待确认的节点移除和存档的异常流量批次。
 - `sbc-control status`、`sbc-agent status` 查询状态。服务日志使用 `journalctl -u sbc-control.service`、`journalctl -u sbc-agent.service`、`journalctl -u sbc-core.service`。
 
+### 证书续签
+
+自签证书有效期为 825 天，已签发的旧证书仍以原到期时间为准。概览会在到期前 30 天提示。证书过期后 Control 仍可启动，Agent 会因校验失败无法上报，连续一小时后停止 Core。续签按以下顺序执行，可避免节点中断：
+
+1. 在管理服务器执行 `sudo sbc-control transport renew`，命令会输出新证书路径。此时服务仍使用旧证书。
+2. 将新证书内容追加到每个节点的 `ca_file`，默认是 `/etc/sing-box-control/agent-ca.pem`，保留旧证书，然后重启 `sbc-agent.service`。独立拨测主机的 `--ca-file` 也要同步更新。
+3. 重启 `sbc-control.service` 启用新证书，确认节点恢复上报后，可从 `ca_file` 移除旧证书。
+
+`files` 模式的证书文件由外部服务续签，Control 每小时检查一次，新文件通过校验后自动启用，无需重启。
+
 ## 备份与恢复
 
 `sbc-agent backup` 和 `sbc-control backup` 都生成加密备份，默认从标准输入读取密码。节点端使用默认 Agent 配置时包含 Core 配置，设置了私有 CA 时一并备份。Core 引用的证书、私钥、规则集等独立文件使用可重复的 `--include` 指定。使用自定义 Agent 配置路径时，也通过 `--include` 指定 Core JSON。管理端自动包含订阅入口定义文件、托管证书，以及 `files` 模式下当前生效的证书和私钥。反向代理或证书续签服务的文件按原运维方式备份。

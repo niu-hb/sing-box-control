@@ -51,6 +51,7 @@
 <dl>
 <div><dt><code>session_minutes</code></dt><dd>管理员会话有效期，默认 480 分钟。忘记密码时，在管理服务器执行 <code>sudo sbc-control admin reset-password</code>。</dd></div>
 <div><dt>检查服务和状态</dt><dd>运行 <code>sbc-control status</code> 查看管理端入口和运行状态，运行 <code>sbc-agent status</code> 查看节点最近同步和采集状态。审计页可查看节点、用户、规则和访问设置的操作记录。</dd></div>
+<div><dt>续签自签证书</dt><dd>概览会在到期前 30 天提示。先执行 <code>sudo sbc-control transport renew</code>，将输出的新证书内容追加到各节点的 <code>ca_file</code> 并重启 Agent，再重启 <code>sbc-control.service</code> 启用。<code>files</code> 模式的证书文件更新后，管理端每小时自动检查并重载。</dd></div>
 <div><dt>恢复访问设置</dt><dd>使用 <code>sudo sbc-control transport rollback --restart</code> 回到上一版访问配置。外部反向代理的配置需在代理服务器上单独恢复。</dd></div>
 </dl>
 </article>

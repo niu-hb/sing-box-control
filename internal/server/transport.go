@@ -10,6 +10,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -20,6 +22,13 @@ import (
 	"time"
 
 	"sing-box-control/internal/core"
+)
+
+const (
+	// Apple clients reject TLS server certificates valid for more than 825 days.
+	selfSignedDays            = 825
+	certificateReloadInterval = time.Hour
+	certificateWarningPeriod  = 30 * 24 * time.Hour
 )
 
 type Access struct {
@@ -47,9 +56,13 @@ func AccessSetup(cfg core.ServerConfig) (*Access, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	active, err := a.validate(saved.Active)
+	active, err := a.load(saved.Active)
 	if err != nil {
 		return nil, err
+	}
+	// An expired certificate must not keep operators out of the panel they need for recovery.
+	if err := active.checkDates(time.Now()); err != nil {
+		log.Printf("serving the configured certificate anyway: %v", err)
 	}
 	if first {
 		if err = core.Save(a.settingsPath(), saved); err != nil {
@@ -61,6 +74,29 @@ func AccessSetup(cfg core.ServerConfig) (*Access, error) {
 }
 
 func (a *Access) validate(t core.Transport) (*accessState, error) {
+	state, err := a.load(t)
+	if err != nil {
+		return nil, err
+	}
+	if err := state.checkDates(time.Now()); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
+func (state *accessState) checkDates(now time.Time) error {
+	if state.Certificate == nil {
+		return nil
+	}
+	leaf := state.Certificate.Leaf
+	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return fmt.Errorf("certificate is only valid from %s to %s",
+			leaf.NotBefore.UTC().Format(time.RFC3339), leaf.NotAfter.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+func (a *Access) load(t core.Transport) (*accessState, error) {
 	if err := normalizeRoutes(&t); err != nil {
 		return nil, err
 	}
@@ -92,8 +128,8 @@ func (a *Access) validate(t core.Transport) (*accessState, error) {
 		return nil, errors.New("cannot load certificate and private key")
 	}
 	leaf := pair.Leaf
-	if leaf == nil || leaf.VerifyHostname(origin.Hostname()) != nil || time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) {
-		return nil, errors.New("certificate dates or SAN do not match the public URL")
+	if leaf == nil || leaf.VerifyHostname(origin.Hostname()) != nil {
+		return nil, errors.New("certificate SAN does not match the public URL")
 	}
 	state.Certificate = &pair
 	return state, nil
@@ -162,7 +198,7 @@ func (a *Access) generate(t *core.Transport) error {
 		return err
 	}
 	now := time.Now()
-	tmpl := x509.Certificate{Subject: pkix.Name{CommonName: u.Hostname()}, SerialNumber: serial, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.AddDate(1, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	tmpl := x509.Certificate{Subject: pkix.Name{CommonName: u.Hostname()}, SerialNumber: serial, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.AddDate(0, 0, selfSignedDays), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	if ip := net.ParseIP(u.Hostname()); ip != nil {
 		tmpl.IPAddresses = []net.IP{ip}
 	} else {
@@ -231,8 +267,12 @@ func (a *Access) run(ctx context.Context, handler http.Handler) error {
 	a.publishStatus()
 	done := make(chan error, 1)
 	go serve(srv, listener, done)
+	reload := time.NewTicker(certificateReloadInterval)
+	defer reload.Stop()
 	for {
 		select {
+		case <-reload.C:
+			state = a.reloadCertificate(state)
 		case <-ctx.Done():
 			finish, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -241,6 +281,24 @@ func (a *Access) run(ctx context.Context, handler http.Handler) error {
 			return err
 		}
 	}
+}
+
+// reloadCertificate picks up files replaced by an external renewal service.
+func (a *Access) reloadCertificate(state *accessState) *accessState {
+	if state.Transport.Mode != "files" {
+		return state
+	}
+	next, err := a.validate(state.Transport)
+	if err != nil {
+		log.Printf("certificate reload: %v", err)
+		return state
+	}
+	if next.Certificate.Leaf.Equal(state.Certificate.Leaf) {
+		return state
+	}
+	a.active.Store(next)
+	log.Printf("certificate reloaded, valid until %s", next.Certificate.Leaf.NotAfter.UTC().Format(time.RFC3339))
+	return next
 }
 
 func serve(srv *http.Server, l net.Listener, done chan<- error) {
@@ -284,6 +342,52 @@ func RollbackConfig(db core.Store, c core.ServerConfig) error {
 		return err
 	}
 	return db.Write(core.Drop("transport", "pending"))
+}
+
+// RenewSelfSigned prepares a new certificate that takes effect at the next restart,
+// so operators can distribute it to Agents while the current one is still served.
+func RenewSelfSigned(c core.ServerConfig) (core.Transport, error) {
+	a := &Access{config: c}
+	var saved accessFile
+	if err := core.Load(a.settingsPath(), &saved); err != nil {
+		return core.Transport{}, err
+	}
+	if saved.Active.Mode != "self-signed" {
+		return core.Transport{}, errors.New("only self-signed certificates can be renewed here")
+	}
+	next := saved.Active
+	if err := a.generate(&next); err != nil {
+		return core.Transport{}, err
+	}
+	_, err := a.validate(next)
+	if err == nil {
+		err = core.Save(a.settingsPath(), accessFile{Active: next, Previous: &saved.Active})
+	}
+	if err != nil {
+		return core.Transport{}, errors.Join(err, os.RemoveAll(filepath.Dir(next.Certificate)))
+	}
+	return next, nil
+}
+
+// certificateWarning reports an expired or soon-to-expire certificate for the panel.
+func (a *Access) certificateWarning(now time.Time) string {
+	active := a.active.Load()
+	if active.Certificate == nil {
+		return ""
+	}
+	expires := active.Certificate.Leaf.NotAfter
+	if expires.Sub(now) > certificateWarningPeriod {
+		return ""
+	}
+	message := "管理端证书将于 "
+	if !now.Before(expires) {
+		message = "管理端证书已过期，到期时间 "
+	}
+	message += expires.UTC().Format(time.DateTime) + "（UTC）。证书失效后节点无法上报，连续一小时后会停止代理。"
+	if active.Transport.Mode == "self-signed" {
+		return message + "请在管理服务器执行 sudo sbc-control transport renew，并按帮助页的步骤更新节点。"
+	}
+	return message + "请更新证书。"
 }
 
 func (a *Access) Details() map[string]any {

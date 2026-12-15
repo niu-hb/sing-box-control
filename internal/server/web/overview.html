@@ -1,5 +1,6 @@
 {{define "overview"}}
 <section id="overview">
+{{with .CertificateWarning}}<p class="warning" role="status">{{.}}</p>{{end}}
 <p class="overview-note subtext">当月流量 · UTC</p>
 <div class="metrics overview-metrics">
 <article><p>节点数量</p><strong>{{len .Nodes}} <small>在线 {{.Online}}</small></strong><div class="metric-line"></div></article>

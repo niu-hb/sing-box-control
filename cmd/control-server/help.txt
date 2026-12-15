@@ -30,6 +30,9 @@ Sing-box Control · 管理端
       重设管理员密码并使原登录会话失效。账号默认 admin。
   transport rollback [--restart]
       恢复上一份访问配置。加 --restart 时同时通过 systemd 重启服务。
+  transport renew [--restart]
+      续签自签证书，重启后启用。先把输出的新证书追加到各节点的 CA 文件并重启 Agent，再重启管理端。
+      加 --restart 时立即启用，尚未信任新证书的节点会无法上报。
   backup --output 文件 [--password-file 文件] [--include 文件 ...]
       加密备份配置、运行数据、密钥、外部订阅入口文件和当前使用的文件模式证书。
       可重复使用 --include 加入其他文件。

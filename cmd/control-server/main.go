@@ -68,8 +68,8 @@ func run(args []string) error {
 	if os.Geteuid() == 0 && *configFile == defaultConfig {
 		switch args[0] {
 		case "initialized", "init", "admin", "backup", "import-settings", "transport", "status", "check", "run":
-			if args[0] == "transport" && len(args) == 3 && args[1] == "rollback" && args[2] == "--restart" {
-				if err := core.RunAs(componentName, []string{"transport", "rollback"}); err != nil {
+			if args[0] == "transport" && len(args) == 3 && (args[1] == "rollback" || args[1] == "renew") && args[2] == "--restart" {
+				if err := core.RunAs(componentName, []string{"transport", args[1]}); err != nil {
 					return err
 				}
 				return exec.Command("systemctl", "restart", serviceUnit).Run()
@@ -111,15 +111,21 @@ func run(args []string) error {
 		}
 		return server.ImportSettings(db)
 	case "transport":
-		if len(args) < 2 || args[1] != "rollback" {
-			return errors.New("use transport rollback")
+		if len(args) < 2 || (args[1] != "rollback" && args[1] != "renew") {
+			return errors.New("use transport rollback or transport renew")
 		}
-		f := flag.NewFlagSet("transport rollback", flag.ContinueOnError)
+		f := flag.NewFlagSet("transport "+args[1], flag.ContinueOnError)
 		restart := f.Bool("restart", false, "restart the installed systemd service")
 		if err := f.Parse(args[2:]); err != nil {
 			return err
 		}
-		if err := server.RollbackConfig(db, c); err != nil {
+		if args[1] == "renew" {
+			renewed, err := server.RenewSelfSigned(c)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("新证书 %s\n重启 %s 后启用。\n", renewed.Certificate, serviceUnit)
+		} else if err := server.RollbackConfig(db, c); err != nil {
 			return err
 		}
 		if *restart {
