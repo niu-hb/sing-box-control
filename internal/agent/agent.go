@@ -235,7 +235,10 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 }
 
 func (a *Agent) Status() (map[string]any, error) {
-	id, _ := a.identity()
+	id, err := a.identity()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	rows, err := a.DB.Rows("outbox", protocol.MaxBatches)
 	if err != nil {
 		return nil, err

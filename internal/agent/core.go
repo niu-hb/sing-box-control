@@ -23,6 +23,10 @@ import (
 const managedCoreUnit = "sbc-core.service"
 const backlogRetry = time.Second
 const finalCollectionTimeout = 20 * time.Second
+const (
+	coreReadyTimeout  = 10 * time.Second
+	coreReadyInterval = 200 * time.Millisecond
+)
 const authorizationErrorBodyLimit = 128
 
 var errCoreUnavailable = errors.New("core management socket unavailable")
@@ -90,6 +94,18 @@ func (a *Agent) coreStatus(ctx context.Context) (protocol.CoreStatus, error) {
 	var status protocol.CoreStatus
 	err := a.coreRequest(ctx, http.MethodGet, "/status", nil, &status)
 	return status, err
+}
+
+// waitCoreReady polls because systemd reports the start before Core opens its management socket.
+func (a *Agent) waitCoreReady(ctx context.Context) (protocol.CoreStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, coreReadyTimeout)
+	defer cancel()
+	for {
+		status, err := a.coreStatus(ctx)
+		if !errors.Is(err, errCoreUnavailable) || !core.Wait(ctx, coreReadyInterval) {
+			return status, err
+		}
+	}
 }
 
 func (a *Agent) stopCore(ctx context.Context) error {
@@ -211,7 +227,7 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 		if err = command(ctx, "systemctl", "--no-ask-password", "start", managedCoreUnit); err != nil {
 			return fmt.Errorf("start sbc-core: %w", err)
 		}
-		status, err = a.coreStatus(ctx)
+		status, err = a.waitCoreReady(ctx)
 	}
 	if err != nil {
 		return err

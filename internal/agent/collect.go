@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -132,6 +133,7 @@ func (a *Agent) network(ctx context.Context, old checkpoint, current *checkpoint
 		if err == nil {
 			snapshots, err := vnstat(ctx, binary, name, now)
 			if err != nil {
+				log.Printf("vnStat collection: %v", err)
 				return nil, counter{}, ""
 			}
 			current.VNStat = make(map[string]counter, len(snapshots))
@@ -147,13 +149,15 @@ func (a *Agent) network(ctx context.Context, old checkpoint, current *checkpoint
 			return changed, counter{}, "vnstat"
 		}
 		if !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("vnStat lookup: %v", err)
 			return nil, counter{}, ""
 		}
 	}
 	folder := filepath.Join("/sys/class/net", name, "statistics")
 	rx, errRX := readCounter(filepath.Join(folder, "rx_bytes"))
 	tx, errTX := readCounter(filepath.Join(folder, "tx_bytes"))
-	if errRX != nil || errTX != nil {
+	if err := errors.Join(errRX, errTX); err != nil {
+		log.Printf("network counters: %v", err)
 		return nil, counter{}, ""
 	}
 	value := counter{rx, tx}
