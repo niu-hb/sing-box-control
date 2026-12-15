@@ -44,11 +44,6 @@ var pages = template.Must(template.New("panel").Funcs(template.FuncMap{
 	},
 }).ParseFS(assets, "web/*.html"))
 
-const (
-	reportRetentionDays = 14
-	reportCleanupBatch  = 100000
-)
-
 type session struct {
 	Feedback        map[string]panelFeedback
 	CSRF, AdminHash string
@@ -311,20 +306,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.panelPath()+page.Path, http.StatusSeeOther)
 }
 
-// tidyReportIDs expires deduplication markers. Agents resend an unacknowledged batch
-// at the next report, so a marker only has to outlive a long outage. Each pass is
-// bounded to keep the write lock short on databases that accumulated years of IDs.
-func (s *Server) tidyReportIDs(now time.Time) error {
-	stamp := core.Quote(reportStamp(now))
-	before := core.Quote(reportStamp(now.AddDate(0, 0, -reportRetentionDays)))
-	const selected = "rowid IN (SELECT rowid FROM records WHERE bucket='report' AND value%s LIMIT %d);\n"
-	// Earlier versions stored no date. Start their retention period now.
-	return s.db.Write(fmt.Sprintf("UPDATE records SET value="+stamp+" WHERE "+selected, "='true'", reportCleanupBatch) +
-		fmt.Sprintf("DELETE FROM records WHERE "+selected, "<"+before, reportCleanupBatch))
-}
-
-func reportStamp(at time.Time) string { return `"` + at.Format(time.DateOnly) + `"` }
-
 func (s *Server) tidy(ctx context.Context) {
 	for {
 		before := time.Now().UTC().AddDate(0, 0, -s.config.TrafficRetentionDays).Format(stampKey)
@@ -333,9 +314,6 @@ func (s *Server) tidy(ctx context.Context) {
 		dayBefore := core.Quote(keepSince.Format(time.DateOnly))
 		if err := s.db.Write("DELETE FROM records WHERE bucket='traffic' AND key<" + core.Quote(before) + "; DELETE FROM traffic_daily WHERE day<" + dayBefore + "; DELETE FROM user_traffic_daily WHERE day<" + dayBefore + "; DELETE FROM traffic_gaps_daily WHERE day<" + dayBefore + "; DELETE FROM proxy_traffic_daily WHERE day<" + dayBefore + "; DELETE FROM user_traffic_hourly WHERE hour<" + hourBefore + "; DELETE FROM node_traffic_hourly WHERE hour<" + hourBefore + "; DELETE FROM net_traffic_snapshots WHERE period<" + dayBefore + " COLLATE BINARY;"); err != nil {
 			log.Printf("traffic retention failed: %v", err)
-		}
-		if err := s.tidyReportIDs(time.Now().UTC()); err != nil {
-			log.Printf("report ID retention failed: %v", err)
 		}
 		if !core.Wait(ctx, 6*time.Hour) {
 			return
