@@ -5,8 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -28,6 +28,7 @@ type Runtime struct {
 	inbounds     map[string]string
 	ports        map[string]uint16
 	grants       map[string]map[string]string
+	users        []string
 	sessions     map[*session]bool
 	counters     map[string]*Counters
 	counterOrder []*Counters
@@ -74,18 +75,8 @@ func (r *Runtime) Register(tag, kind string, port uint16) {
 func (r *Runtime) Status() protocol.CoreStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	status := protocol.CoreStatus{Generation: r.generation, Version: r.version, Revision: r.revision, Digest: r.digest,
-		Inbounds: maps.Clone(r.inbounds), Ports: maps.Clone(r.ports), Connections: len(r.sessions)}
-	users := make(map[string]bool)
-	for _, grants := range r.grants {
-		for _, user := range grants {
-			users[user] = true
-		}
-	}
-	for user := range users {
-		status.Users = append(status.Users, user)
-	}
-	return status
+	return protocol.CoreStatus{Generation: r.generation, Version: r.version, Revision: r.revision, Digest: r.digest,
+		Inbounds: maps.Clone(r.inbounds), Ports: maps.Clone(r.ports), Users: slices.Clone(r.users), Connections: len(r.sessions)}
 }
 
 func credentialKey(kind, value string) (string, bool) {
@@ -123,6 +114,12 @@ func (r *Runtime) Apply(want protocol.CoreAuthorization) error {
 		}
 	}
 	r.grants, r.revision, r.digest = next, want.Revision, want.Digest
+	r.users = r.users[:0]
+	if len(next) != 0 {
+		for _, u := range want.Users {
+			r.users = append(r.users, u.ID)
+		}
+	}
 	r.mu.Unlock()
 	for _, closeSession := range revoked {
 		closeSession()
@@ -131,23 +128,34 @@ func (r *Runtime) Apply(want protocol.CoreAuthorization) error {
 }
 
 func (r *Runtime) validate(want protocol.CoreAuthorization) (map[string]map[string]string, error) {
-	if want.Revision <= r.revision || want.Digest != protocol.UserDigest(want.Users) || len(want.Users) > protocol.MaxUsers {
-		return nil, errors.New("invalid authorization snapshot")
+	if want.Revision <= r.revision {
+		return nil, protocol.AuthorizationRevisionConflict
+	}
+	if len(want.Users) > protocol.MaxUsers {
+		return nil, protocol.AuthorizationTooManyUsers
+	}
+	if want.Digest != protocol.UserDigest(want.Users) {
+		return nil, protocol.AuthorizationDigestMismatch
 	}
 	next := make(map[string]map[string]string)
 	for _, kind := range r.inbounds {
-		next[kind] = make(map[string]string, len(want.Users))
+		if next[kind] == nil {
+			next[kind] = make(map[string]string, len(want.Users))
+		}
 	}
 	seen := make(map[string]bool)
 	for _, u := range want.Users {
 		if len(u.ID) != 36 || seen[u.ID] {
-			return nil, errors.New("invalid user authorization")
+			return nil, protocol.AuthorizationInvalidUser
 		}
 		seen[u.ID] = true
 		for kind, grants := range next {
 			key, ok := credentialKey(kind, u.Credentials[kind])
-			if !ok || grants[key] != "" {
-				return nil, errors.New("invalid or duplicate protocol credential")
+			if !ok {
+				return nil, protocol.AuthorizationInvalidCredential
+			}
+			if grants[key] != "" {
+				return nil, protocol.AuthorizationDuplicateCredential
 			}
 			grants[key] = u.ID
 		}

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"sing-box-control/internal/core"
@@ -22,6 +23,7 @@ import (
 const managedCoreUnit = "sbc-core.service"
 const backlogRetry = time.Second
 const finalCollectionTimeout = 20 * time.Second
+const authorizationErrorBodyLimit = 128
 
 var errCoreUnavailable = errors.New("core management socket unavailable")
 
@@ -56,9 +58,32 @@ func (a *Agent) coreRequest(ctx context.Context, method, route string, payload [
 		return nil
 	}
 	if resp.StatusCode != http.StatusOK || out == nil {
-		return fmt.Errorf("core %s returned HTTP %d", route, resp.StatusCode)
+		statusErr := fmt.Errorf("core %s returned HTTP %d", route, resp.StatusCode)
+		if route == "/authorization" {
+			return errors.Join(statusErr, coreAuthorizationFailure(resp.Body))
+		}
+		return statusErr
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
+}
+
+func coreAuthorizationFailure(body io.Reader) error {
+	raw, err := io.ReadAll(io.LimitReader(body, authorizationErrorBodyLimit))
+	if err != nil {
+		return err
+	}
+	switch code := protocol.AuthorizationFailure(strings.TrimSpace(string(raw))); code {
+	case protocol.AuthorizationInvalidSnapshot, protocol.AuthorizationRevisionConflict, protocol.AuthorizationDigestMismatch,
+		protocol.AuthorizationTooManyUsers, protocol.AuthorizationInvalidUser, protocol.AuthorizationInvalidCredential, protocol.AuthorizationDuplicateCredential:
+		return code
+	case "invalid user authorization":
+		return protocol.AuthorizationInvalidUser
+	case "invalid authorization snapshot":
+		return protocol.AuthorizationInvalidSnapshot
+	case "invalid or duplicate protocol credential":
+		return protocol.AuthorizationInvalidCredential
+	}
+	return nil
 }
 
 func (a *Agent) coreStatus(ctx context.Context) (protocol.CoreStatus, error) {
@@ -161,8 +186,11 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 	if !want.Stopped && !(ctl.Recovery && hasBacklog) {
 		defer func() { ctl.recordAuthorizationResult(want, err) }()
 	}
-	if want.Revision == 0 || want.Digest != protocol.UserDigest(want.Users) {
-		return errors.New("invalid core authorization snapshot")
+	if want.Revision == 0 {
+		return protocol.AuthorizationInvalidSnapshot
+	}
+	if want.Digest != protocol.UserDigest(want.Users) {
+		return protocol.AuthorizationDigestMismatch
 	}
 	if want.Stopped {
 		_, statusErr := a.coreStatus(ctx)
@@ -206,6 +234,7 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 
 func (ctl *coreControl) clearAuthorizationFailures() {
 	ctl.Authorization.FailedRevision, ctl.Authorization.ConsecutiveFailures = 0, 0
+	ctl.Authorization.FailureReason = ""
 	ctl.FailedAuthorizationDigest = ""
 }
 
@@ -220,6 +249,13 @@ func (ctl *coreControl) recordAuthorizationResult(want protocol.Desired, err err
 		ctl.FailedAuthorizationDigest = want.Digest
 	}
 	status.ConsecutiveFailures++
+	status.FailureReason = ""
+	if errors.As(err, &status.FailureReason) {
+		return
+	}
+	if errors.Is(err, errCoreUnavailable) {
+		status.FailureReason = protocol.AuthorizationCoreUnavailable
+	}
 }
 
 func (ctl *coreControl) observeAuthorization(status protocol.CoreStatus) {
@@ -230,7 +266,7 @@ func (ctl *coreControl) observeAuthorization(status protocol.CoreStatus) {
 	}
 }
 
-func (a *Agent) managedReport(ctx context.Context, ctl *coreControl, req *protocol.Report) {
+func (a *Agent) managedReport(ctx context.Context, ctl *coreControl, req *protocol.Report) string {
 	status, err := a.coreStatus(ctx)
 	if err == nil {
 		ctl.observeAuthorization(status)
@@ -240,7 +276,7 @@ func (a *Agent) managedReport(ctx context.Context, ctl *coreControl, req *protoc
 		}
 		req.Applied, req.AppliedInbounds = status.Revision, status.Inbounds
 		req.Status.CoreVersion, req.Status.CorePorts = status.Version, status.Ports
-		return
+		return status.Digest
 	}
 	if ctl.Stopped != 0 {
 		req.CoreStopped, req.Applied = true, ctl.Stopped
@@ -248,6 +284,7 @@ func (a *Agent) managedReport(ctx context.Context, ctl *coreControl, req *protoc
 	} else if ctl.Recovery {
 		req.Status.Apply = "上报中断保护，等待补报"
 	}
+	return ""
 }
 
 func (a *Agent) runManaged(ctx context.Context) error {

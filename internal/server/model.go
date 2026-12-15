@@ -24,6 +24,7 @@ type Node struct {
 	Interval                                          int
 	Status                                            protocol.Status
 	Authorization                                     protocol.AuthorizationStatus `json:",omitzero"`
+	AuthorizationMismatch                             bool                         `json:",omitempty"`
 	Endpoints                                         []subscription.Endpoint
 }
 
@@ -111,12 +112,14 @@ func assigned(u User, nodeID string) bool {
 	return false
 }
 
+func (s *Server) stoppedAuthorization(node Node) *protocol.Desired {
+	users := []protocol.User{}
+	return &protocol.Desired{CoreAuthorization: protocol.CoreAuthorization{Revision: node.DesiredRevision, Users: users, Digest: protocol.UserDigest(users)}, Stopped: true}
+}
+
 func (s *Server) desired(m Model, nodeID string) (*protocol.Desired, error) {
 	node := m.Nodes[nodeID]
 	users := make([]protocol.User, 0)
-	if node.StopRequested {
-		return &protocol.Desired{CoreAuthorization: protocol.CoreAuthorization{Revision: node.DesiredRevision, Users: users, Digest: protocol.UserDigest(users)}, Stopped: true}, nil
-	}
 	for _, u := range m.Users {
 		if !u.proxyAllowed() || !assigned(u, nodeID) {
 			continue
@@ -131,8 +134,12 @@ func (s *Server) desired(m Model, nodeID string) (*protocol.Desired, error) {
 	return &protocol.Desired{CoreAuthorization: protocol.CoreAuthorization{Revision: node.DesiredRevision, Users: users, Digest: protocol.UserDigest(users)}}, nil
 }
 
+func (n Node) authorizationResyncing() bool {
+	return n.AuthorizationMismatch || n.Applied > n.DesiredRevision
+}
+
 func (s *Server) nodeOnline(n Node, now time.Time) bool {
-	return !n.StopRequested && n.CoreRunning && n.Applied > 0 && s.agentOnline(n, now)
+	return !n.StopRequested && n.CoreRunning && n.Applied > 0 && !n.authorizationResyncing() && s.agentOnline(n, now)
 }
 
 func (s *Server) agentOnline(n Node, now time.Time) bool {

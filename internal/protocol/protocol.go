@@ -61,10 +61,28 @@ type Report struct {
 const AuthorizationStatusHeader = "SBC-Authorization-Status"
 
 type AuthorizationStatus struct {
-	LastAppliedAt       time.Time `json:",omitzero"`
-	FailedRevision      uint64    `json:",omitempty"`
-	ConsecutiveFailures uint64    `json:",omitempty"`
+	AppliedDigest       string               `json:",omitempty"`
+	LastAppliedAt       time.Time            `json:",omitzero"`
+	FailedRevision      uint64               `json:",omitempty"`
+	ConsecutiveFailures uint64               `json:",omitempty"`
+	FailureReason       AuthorizationFailure `json:",omitempty"`
 }
+
+type AuthorizationFailure string
+
+const (
+	AuthorizationInvalidSnapshot     AuthorizationFailure = "invalid_snapshot"
+	AuthorizationRevisionConflict    AuthorizationFailure = "revision_conflict"
+	AuthorizationDigestMismatch      AuthorizationFailure = "digest_mismatch"
+	AuthorizationTooManyUsers        AuthorizationFailure = "too_many_users"
+	AuthorizationInvalidUser         AuthorizationFailure = "invalid_user"
+	AuthorizationInvalidCredential   AuthorizationFailure = "invalid_credential"
+	AuthorizationDuplicateCredential AuthorizationFailure = "duplicate_credential"
+	AuthorizationCoreUnavailable     AuthorizationFailure = "core_unavailable"
+)
+
+func (f AuthorizationFailure) Error() string { return string(f) }
+
 type User struct {
 	ID          string
 	Credentials map[string]string

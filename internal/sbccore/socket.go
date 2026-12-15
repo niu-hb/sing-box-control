@@ -90,7 +90,7 @@ func (r *Runtime) applyRequest(w http.ResponseWriter, req *http.Request) {
 	d := json.NewDecoder(http.MaxBytesReader(w, req.Body, MaxSnapshotSize))
 	d.DisallowUnknownFields()
 	if d.Decode(&desired) != nil || d.Decode(new(any)) != io.EOF {
-		http.Error(w, "invalid authorization snapshot", http.StatusBadRequest)
+		http.Error(w, protocol.AuthorizationInvalidSnapshot.Error(), http.StatusBadRequest)
 		return
 	}
 	if err := r.Apply(desired); err != nil {

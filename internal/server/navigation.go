@@ -214,7 +214,7 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 		if node.Archived != (view.Page.Path == "nodes" && view.ShowArchived) {
 			continue
 		}
-		if !node.Archived && !node.Revoked && node.DesiredRevision > node.Applied {
+		if !node.Archived && !node.Revoked && (node.DesiredRevision > node.Applied || node.authorizationResyncing()) {
 			view.PendingNodes++
 		}
 		if !node.Status.LastStatsAt.IsZero() && node.Status.Stats == "已采集" && time.Since(node.Status.LastStatsAt) > core.Seconds(3*max(node.Interval, node.Status.SampleInterval, 10)) {

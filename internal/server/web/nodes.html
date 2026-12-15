@@ -10,7 +10,7 @@
 <div class="record-layout">
 <div class="card record-card"><h2>{{.DisplayName}}</h2>
 {{if not .Heartbeat.IsZero}}<p class="subtext">节点已应用版本 <strong>{{.Applied}}</strong> · 面板目标版本 <strong>{{.DesiredRevision}}</strong></p>{{end}}
-{{if .AuthorizationAlert}}<p class="warning" role="status">授权版本 {{.Authorization.FailedRevision}} 已连续应用失败 {{.Authorization.ConsecutiveFailures}} 次。请查看节点 Agent 日志。</p>{{end}}
+{{if .AuthorizationAlert}}<p class="warning" role="status">授权版本 {{.Authorization.FailedRevision}} 已连续应用失败 {{.Authorization.ConsecutiveFailures}} 次。{{.AuthorizationFailure}}。</p>{{end}}
 <div class="endpoint-grid">
 <label>节点 ID<input readonly value="{{.ID}}"></label>
 <label>系统主机名<input readonly value="{{with .Status.Hostname}}{{.}}{{else}}—{{end}}"></label>
@@ -31,7 +31,7 @@
 {{if .StopRequested}}<button name="action" value="node-start">启动</button>{{else}}<button name="action" value="node-stop" data-confirm="关闭该节点的代理服务？">关机</button>{{end}}
 <button name="action" value="node-archive" class="danger" data-confirm="立即撤下订阅入口，关机并完成上报后移除节点。继续吗？">移除节点</button>{{end}}</div></form>{{end}}
 </div><div class="card record-card"><h2>协议入口</h2>
-{{if .Status.CoreVersion}}<p class="subtext">Core {{.Status.CoreVersion}}</p>{{end}}
+{{if or .Status.Version .Status.CoreVersion}}<p class="subtext">{{if .Status.Version}}Agent {{.Status.Version}}{{end}}{{if and .Status.Version .Status.CoreVersion}} · {{end}}{{if .Status.CoreVersion}}Core {{.Status.CoreVersion}}{{end}}</p>{{end}}
 {{if .AppliedInbounds}}<p class="subtext">Core 当前入站{{range $tag, $kind := .AppliedInbounds}} · {{$tag}} ({{$kind}}{{with index $host.Status.CorePorts $tag}}, 端口 {{.}}{{end}}){{end}}</p>{{end}}
 <div class="scroll"><table><thead><tr><th>入站标签</th><th>协议</th><th>公开地址</th><th>端口</th><th>TLS 名称</th><th>订阅发布</th><th>公网拨测</th></tr></thead><tbody>
 {{range .PublicEndpoints}}<tr><th>{{.Tag}}</th><td>{{.Protocol}}</td><td>{{.Server}}</td><td>{{.Port}}</td><td>{{with .TLS.ServerName}}{{.}}{{else}}—{{end}}</td><td>{{if .Published}}已发布{{else}}未发布{{end}}</td><td>{{.ProbeLabel}}{{if not .ProbeAt.IsZero}}<small class="user-stats-note">{{stamp .ProbeAt}}</small>{{end}}</td></tr>

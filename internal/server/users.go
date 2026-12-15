@@ -173,7 +173,7 @@ func (s *Server) userPageView(m Model, u User, traffic [2]uint64) userView {
 		view.NodeAccess = append(view.NodeAccess, userNodeAccess{ID: n.ID, Name: n.DisplayName(), State: s.userNodeAccess(n, u.proxyAllowed(), now)})
 		if u.QuotaBlocked && !n.Revoked {
 			view.QuotaManaged++
-			if n.Applied < n.DesiredRevision || !s.agentOnline(n, now) {
+			if n.Applied < n.DesiredRevision || n.authorizationResyncing() || !s.agentOnline(n, now) {
 				view.QuotaPending++
 			}
 		}

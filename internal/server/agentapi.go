@@ -1,8 +1,9 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -16,7 +17,7 @@ import (
 
 var idPattern = regexp.MustCompile(`^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$`)
 
-const maxAuthorizationStatusHeaderBytes = 256
+const maxAuthorizationStatusHeaderBytes = 384
 
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAttempt(r, "enroll") {
@@ -101,9 +102,19 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		n.Heartbeat, n.Interval, n.Status = now, req.Interval, req.Status
 		n.Authorization = readAuthorizationStatus(r)
 		n.ReportIP = remote(r)
+		if n.DesiredRevision == 0 {
+			m.Revision = max(m.Revision, 1)
+			n.DesiredRevision = m.Revision
+		}
+		if req.Applied > n.DesiredRevision && n.Applied <= n.DesiredRevision {
+			m.log(fmt.Sprintf("节点 %s 的授权版本 %d 高于管理端目标 %d，开始重同步", n.DisplayName(), req.Applied, n.DesiredRevision))
+		}
 		n.Applied = req.Applied
 		n.AppliedInbounds = req.AppliedInbounds
 		n.CoreRunning, n.CoreStopped = req.CoreRunning, req.CoreStopped
+		if req.CoreStopped && req.Applied == n.DesiredRevision {
+			n.AuthorizationMismatch = false
+		}
 		if n.Removing && req.CoreStopped && req.Applied == n.DesiredRevision && req.Status.Pending <= len(req.Batches) {
 			n.Removing, n.Archived, n.Revoked = false, true, true
 			n.TokenHash, n.PendingHash, n.TicketHash = "", "", ""
@@ -124,10 +135,15 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 func readAuthorizationStatus(r *http.Request) protocol.AuthorizationStatus {
 	var status protocol.AuthorizationStatus
 	value := r.Header.Get(protocol.AuthorizationStatusHeader)
-	if len(value) <= maxAuthorizationStatusHeaderBytes && json.Unmarshal([]byte(value), &status) == nil {
-		return status
+	if len(value) > maxAuthorizationStatusHeaderBytes || json.Unmarshal([]byte(value), &status) != nil {
+		return protocol.AuthorizationStatus{}
 	}
-	return protocol.AuthorizationStatus{}
+	if decoded, err := hex.DecodeString(status.AppliedDigest); err != nil || len(decoded) != sha256.Size {
+		status.AppliedDigest = ""
+	} else {
+		status.AppliedDigest = strings.ToLower(status.AppliedDigest)
+	}
+	return status
 }
 
 func validReport(r protocol.Report) bool {
@@ -212,9 +228,6 @@ const stampKey = "2006-01-02T15:04:05.000000000Z"
 func (s *Server) commitReport(m Model, n Node, req protocol.Report) (protocol.Sync, error) {
 	resp := protocol.Sync{}
 	var sql strings.Builder
-	if req.Applied > n.DesiredRevision {
-		return resp, errors.New("node revision is ahead")
-	}
 	now := time.Now().UTC()
 	if err := s.refreshQuotaPeriods(m, now); err != nil {
 		return resp, err
@@ -246,14 +259,45 @@ func (s *Server) commitReport(m Model, n Node, req protocol.Report) (protocol.Sy
 	if err := s.reconcileQuotaBlocks(&m, finished); err != nil {
 		return protocol.Sync{}, err
 	}
-	if !n.Archived && (req.Applied != m.Nodes[n.ID].DesiredRevision || n.StopRequested || !req.CoreRunning) {
-		desired, err := s.desired(m, n.ID)
-		if err != nil {
-			return protocol.Sync{}, err
-		}
-		resp.Desired = desired
+	if n.Archived {
+		return resp, nil
 	}
-	return resp, nil
+	desired, err := s.desiredForReport(m, n.ID)
+	resp.Desired = desired
+	return resp, err
+}
+
+func (s *Server) desiredForReport(m Model, nodeID string) (*protocol.Desired, error) {
+	n := m.Nodes[nodeID]
+	if n.StopRequested || n.Applied > n.DesiredRevision {
+		return s.stoppedAuthorization(n), nil
+	}
+	if !n.CoreRunning || n.Applied != n.DesiredRevision {
+		return s.desired(m, nodeID)
+	}
+	if n.Authorization.AppliedDigest == "" {
+		return nil, nil
+	}
+	desired, err := s.desired(m, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	mismatch := n.Authorization.AppliedDigest != desired.Digest
+	if mismatch != n.AuthorizationMismatch {
+		n.AuthorizationMismatch = mismatch
+		m.Nodes[nodeID] = n
+		if mismatch {
+			m.log(fmt.Sprintf("节点 %s 的授权版本 %d 摘要与管理端不一致，开始重同步", n.DisplayName(), n.Applied))
+		}
+		if err := s.db.Write(modelSQL(m)); err != nil {
+			return nil, err
+		}
+	}
+	if mismatch {
+		// Core only accepts a different snapshot at a higher revision while running.
+		return s.stoppedAuthorization(n), nil
+	}
+	return nil, nil
 }
 
 func trafficBatchSQL(m Model, nodeID string, b protocol.Batch, now time.Time) string {

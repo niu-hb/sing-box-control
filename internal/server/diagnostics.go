@@ -41,6 +41,8 @@ func (s *Server) nodeDiagnostics(n Node, now time.Time) nodeView {
 		view.CoreState, view.AuthorizationState = "已关机", "代理已停"
 	case n.StopRequested:
 		view.CoreState, view.AuthorizationState = "关机待确认", "等待撤销"
+	case n.CoreRunning && n.authorizationResyncing():
+		view.CoreState, view.AuthorizationState = "运行中", "授权重同步中"
 	case n.CoreRunning:
 		view.CoreState, view.AuthorizationState = "运行中", "待同步"
 		if n.Applied > 0 && n.Applied == n.DesiredRevision {
@@ -53,11 +55,35 @@ func (s *Server) nodeDiagnostics(n Node, now time.Time) nodeView {
 		n.Authorization.FailedRevision == n.DesiredRevision && n.Authorization.ConsecutiveFailures >= authorizationAlertFailures {
 		view.AuthorizationAlert = true
 		view.AuthorizationState = "授权持续应用失败"
+		view.AuthorizationFailure = authorizationFailureLabel(n.Authorization.FailureReason)
 	}
 	if n.Status.Pending > 0 && !n.Status.OldestUnsent.IsZero() {
 		view.BacklogAge = max(0, now.Sub(n.Status.OldestUnsent)).Truncate(time.Second).String()
 	}
 	return view
+}
+
+func authorizationFailureLabel(reason protocol.AuthorizationFailure) string {
+	switch reason {
+	case protocol.AuthorizationRevisionConflict:
+		return "Core 授权版本冲突"
+	case protocol.AuthorizationDigestMismatch:
+		return "授权摘要不匹配"
+	case protocol.AuthorizationTooManyUsers:
+		return "授权用户数超过 Core 上限"
+	case protocol.AuthorizationInvalidUser:
+		return "授权用户无效或重复"
+	case protocol.AuthorizationInvalidCredential:
+		return "协议凭据无效或重复"
+	case protocol.AuthorizationDuplicateCredential:
+		return "协议凭据重复"
+	case protocol.AuthorizationInvalidSnapshot:
+		return "授权快照无效"
+	case protocol.AuthorizationCoreUnavailable:
+		return "Core 管理接口不可达"
+	default:
+		return "请查看 Agent 日志"
+	}
 }
 
 func populateProbeView(view *nodeView, enabled bool, targets map[string]subscription.Endpoint, snapshot probeSnapshot, now time.Time) {
@@ -128,7 +154,7 @@ func (s *Server) userNodeAccess(n Node, authorized bool, now time.Time) string {
 		return "节点已关机或正在关机"
 	case !n.CoreRunning:
 		return "Core 未运行或不可达"
-	case n.Applied == 0 || n.Applied != n.DesiredRevision:
+	case n.Applied == 0 || n.Applied != n.DesiredRevision || n.authorizationResyncing():
 		return "等待节点应用最新授权"
 	case !authorized:
 		return "当前用户不具备接入条件"

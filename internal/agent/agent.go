@@ -154,7 +154,8 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 		return false, err
 	}
 	req := protocol.Report{Status: status, Interval: a.Config.ReportInterval}
-	a.managedReport(ctx, ctl, &req)
+	req.Status.Version = core.Version
+	appliedDigest := a.managedReport(ctx, ctl, &req)
 	keys := map[string]string{}
 	payloadSize := 0
 	for _, row := range rows {
@@ -189,7 +190,9 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 		}
 	}
 	var response protocol.Sync
-	if err = a.request(ctx, "sync", id.Token, req, &response, &ctl.Authorization); err != nil {
+	authorization := ctl.Authorization
+	authorization.AppliedDigest = appliedDigest
+	if err = a.request(ctx, "sync", id.Token, req, &response, &authorization); err != nil {
 		return false, err
 	}
 	var ops strings.Builder
@@ -218,6 +221,7 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	previousStop := ctl.Stopped
 	if response.Desired != nil {
 		if err := a.applyCore(ctx, *response.Desired, ctl, len(pending) > 0); err != nil {
 			log.Printf("core authorization application: %v", err)
@@ -226,7 +230,8 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 			return false, err
 		}
 	}
-	return len(pending) > 0, nil
+	// Report a newly confirmed stop promptly so Control can finish a reset or removal.
+	return len(pending) > 0 || (ctl.Stopped != 0 && ctl.Stopped != previousStop), nil
 }
 
 func (a *Agent) Status() (map[string]any, error) {

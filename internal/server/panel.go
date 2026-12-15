@@ -23,6 +23,7 @@ type nodeView struct {
 	RX, TX                                    uint64
 	AgentState, CoreState, AuthorizationState string
 	AuthorizationAlert                        bool
+	AuthorizationFailure                      string
 	ProbeSummary, BacklogAge                  string
 	PublicEndpoints                           []publicEndpointView
 }
