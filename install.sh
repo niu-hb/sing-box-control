@@ -8,6 +8,7 @@ sudo bash install.sh server|agent [选项]
 sudo bash install.sh                  # 从终端选择安装角色
 sudo bash install.sh both [选项]
 sudo bash install.sh upgrade [server|agent|both] [选项]
+  --agent-only             仅用于 upgrade agent，保持现有 Core 运行
   --repo OWNER/REPO        从 GitHub Release 下载，或使用 --bundle 本地压缩包
   --bundle FILE            读取发布包，同时要求 --checksums FILE
   --version TAG            安装时默认 latest
@@ -58,6 +59,7 @@ if (( $# == 0 )); then
   detect_roles
   printf '%s\n' '1) 安装管理端' '2) 安装代理节点' '3) 同机安装管理端和代理节点'
   if [[ -n $detected_role ]]; then printf '4) 升级已安装角色 (%s)\n' "$detected_role"; fi
+  if installed_role agent; then printf '%s\n' '5) 仅升级 Agent'; fi
   printf '%s\n' '0) 退出'
   prompt selection '选择操作'
   case $selection in
@@ -65,6 +67,7 @@ if (( $# == 0 )); then
     2) set -- agent --interactive ;;
     3) set -- both --interactive ;;
     4) [[ -n $detected_role ]] || fail '未检测到已安装角色'; set -- upgrade "$detected_role" ;;
+    5) set -- upgrade agent --agent-only ;;
     0) exit 0 ;;
     *) fail '无效的操作选项' ;;
   esac
@@ -92,6 +95,7 @@ case $role in
       case $option in
         --help) usage; exit 0 ;;
         --check) check_only=1 ;;
+        --agent-only) fail '--agent-only 仅用于 upgrade agent' ;;
       esac
     done
     if (( upgrade )); then
@@ -111,12 +115,13 @@ case $role in
   *) usage; fail '请指定 server 或 agent' ;;
 esac
 shift
-version=latest repo= bundle= checksums= check=0 interactive=0 package_dir=
+version=latest repo= bundle= checksums= check=0 interactive=0 package_dir= agent_only=0
 mode=self-signed listen=0.0.0.0:2026 public= cert= key= roots= trusted_proxies= admin=admin password_file= password_stdin=0
 manager= name= iface= ca= ticket_file= ticket_stdin=0 sample=10 report=30 core_config=
 while (( $# )); do
   case $1 in
     --check) check=1; shift; continue ;;
+    --agent-only) agent_only=1; shift; continue ;;
     --interactive) interactive=1; shift; continue ;;
     --admin-password-stdin) password_stdin=1; shift; continue ;;
     --ticket-stdin) ticket_stdin=1; shift; continue ;;
@@ -137,6 +142,9 @@ while (( $# )); do
   shift 2
 done
 
+if (( agent_only )) && [[ $upgrade != 1 || $role != agent ]]; then
+  fail '--agent-only 仅用于 upgrade agent'
+fi
 [[ $(uname -s) == Linux ]] || fail '安装目标须使用 Linux/systemd'
 case $(uname -m) in
   x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) fail '不支持当前架构' ;;
@@ -162,9 +170,16 @@ core_command_path=/usr/local/bin/$core_binary
 core_target=/etc/sing-box-control/core.json
 core_policy=50-sing-box-control.rules
 agent_ca=/etc/sing-box-control/agent-ca.pem
+manage_core=0
+if (( agent_only )); then
+  [[ -x $bin_dir/$core_binary && -f $core_target ]] || fail '仅升级 Agent 需要已安装 Core'
+  [[ -z $core_config && -z $ticket_file && $ticket_stdin == 0 ]] || fail '仅升级 Agent 时不能更换 Core 配置或注册票据'
+elif [[ $role == agent ]]; then
+  manage_core=1
+fi
 
 entries=("$binary" "$unit")
-if [[ $role == agent ]]; then entries+=("$core_binary" "$core_unit" "$core_policy" sbc-core-LICENSE); fi
+if (( manage_core )); then entries+=("$core_binary" "$core_unit" "$core_policy" sbc-core-LICENSE); fi
 read_package() {
   local dir=$1 package_version package_arch extra
   [[ -f $dir/PACKAGE && ! -L $dir/PACKAGE ]] || fail '缺少发布包元数据'
@@ -245,10 +260,11 @@ check_command_path() {
 }
 check_command_path "$command_path" "$binary"
 printf '命令入口 %s\n' "$command_path"
-if [[ $role == agent ]]; then
+if (( manage_core )); then
   check_command_path "$core_command_path" "$core_binary"
   printf 'Core 服务 %s，命令入口 %s\n' "$core_unit" "$core_command_path"
 fi
+if (( agent_only )); then printf '%s\n' '仅升级 Agent，保留 Core'; fi
 package_file() {
   [[ -f $1/$2 && ! -L $1/$2 ]] || fail "发布包缺少普通文件：$2"
 }
@@ -309,7 +325,7 @@ rollback_runtime() {
     systemctl stop "$unit" || failed=1
     if (( !was_enabled )); then systemctl disable "$unit" || failed=1; fi
   fi
-  if [[ $role == agent && -f $core_unit_path ]]; then systemctl stop "$core_unit" || failed=1; fi
+  if (( manage_core )) && [[ -f $core_unit_path ]]; then systemctl stop "$core_unit" || failed=1; fi
   for i in "${!rollback_paths[@]}"; do
     path=${rollback_paths[i]}
     file=$work/rollback/$i
@@ -320,7 +336,7 @@ rollback_runtime() {
     fi
   done
   rm -f -- "$bin_dir/$binary.new" || failed=1
-  if [[ $role == agent ]]; then rm -f -- "$bin_dir/$core_binary.new" || failed=1; fi
+  if (( manage_core )); then rm -f -- "$bin_dir/$core_binary.new" || failed=1; fi
   systemctl daemon-reload || failed=1
   if (( core_was_active )); then systemctl start "$core_unit" || failed=1; fi
   if (( was_active )); then systemctl start "$unit" || failed=1; fi
@@ -347,7 +363,7 @@ trap 'exit 143' TERM
 begin_transaction() {
   local path i
   rollback_paths=("$conf" "$bin_dir/$binary" "$unit_path" "$command_path")
-  if [[ $role == agent ]]; then
+  if (( manage_core )); then
     rollback_paths+=("$core_target" "$bin_dir/$core_binary" "$core_unit_path" "$core_policy_path" "$core_license" "$core_command_path" "$agent_ca")
   fi
   mkdir "$work/rollback"
@@ -357,9 +373,9 @@ begin_transaction() {
   done
   if systemctl is-active --quiet "$unit"; then was_active=1; fi
   if systemctl is-enabled --quiet "$unit"; then was_enabled=1; fi
-  if [[ $role == agent ]] && systemctl is-active --quiet "$core_unit"; then core_was_active=1; fi
+  if (( manage_core )) && systemctl is-active --quiet "$core_unit"; then core_was_active=1; fi
   transaction=1
-  # Quiesce both old processes before replacing either executable.
+  # Stop only the services whose executables are being replaced.
   if (( was_active )); then systemctl stop "$unit"; fi
   if (( core_was_active )); then systemctl stop "$core_unit"; fi
 }
@@ -386,6 +402,7 @@ stage_archive() {
     read_package "$work/package"
     verify_package "$work/package"
   else
+    (( !agent_only )) || fail '仅升级 Agent 需要带版本元数据的发布包'
     tar -xzf "$work/$asset" -C "$work/package" --no-same-owner --no-same-permissions -- "${entries[@]}"
   fi
 }
@@ -406,11 +423,32 @@ if [[ $version != latest ]]; then
   [[ $("$work/package/$binary" version) == "$version" ]] || fail '发布包版本与所选版本不符'
 fi
 
+release_series() {
+  [[ $1 =~ $version_pattern && $1 =~ ^(v[0-9]+[.][0-9]+)[.] ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+if (( agent_only )); then
+  target_series=$(release_series "$version") || fail '仅升级 Agent 需要正式版本发布包'
+  getent group sbc-core-socket >/dev/null || fail '缺少 Core 套接字服务组，请完整升级节点'
+  current_core=$("$bin_dir/$core_binary" version -n) || fail '无法读取已安装 Core 版本'
+  core_series=$(release_series "$current_core") || fail '无法识别已安装 Core 版本'
+  [[ $target_series == "$core_series" ]] || fail 'Agent 与 Core 须属于同一主次版本，否则请完整升级节点'
+  retained_core_pid=$(systemctl show -p MainPID --value "$core_unit")
+  [[ $retained_core_pid =~ ^[0-9]+$ ]] || fail '无法读取 Core 运行状态'
+fi
+
 if ! id "$account" >/dev/null 2>&1; then useradd --system --user-group --shell /usr/sbin/nologin "$account"; fi
 install -d -m 0755 /etc/sing-box-control "$bin_dir" /usr/local/bin
 install -d -m 0700 -o "$account" -g "$account" "$state"
 app="$work/package/$binary"
-as_role() { runuser -u "$account" -- "$bin_dir/$binary" --config "$conf" "$@"; }
+as_role() {
+  if [[ $role == agent && $1 == status ]]; then
+    # Match the Agent service's supplementary group when checking the Core socket.
+    runuser -u "$account" -g "$account" -G sbc-core-socket -- "$bin_dir/$binary" --config "$conf" "$@"
+  else
+    runuser -u "$account" -- "$bin_dir/$binary" --config "$conf" "$@"
+  fi
+}
 check_secret() {
   [[ -f $1 && ! -L $1 ]] || fail '凭据必须为普通文件'
   perm=$(stat -c %a "$1")
@@ -447,11 +485,11 @@ if [[ $role == agent && ! -f $state/identity.json && ( -n $ticket_file || $ticke
   if [[ -n $ticket_file ]]; then
     check_secret "$ticket_file"; IFS= read -r ticket < "$ticket_file" || [[ -n $ticket ]]
   else IFS= read -r ticket || [[ -n $ticket ]]; fi
-elif [[ $role == agent && ! -f $state/identity.json ]] && (( interactive )); then
+elif [[ $role == agent && ! -f $state/identity.json ]] && (( interactive && !agent_only )); then
   IFS= read -r -s -p '节点注册票据，留空稍后注册：' ticket </dev/tty || fail '已取消安装'
   printf '\n' >&2
 fi
-if [[ $role == agent ]]; then
+if (( manage_core )); then
   if ! id sbc-core >/dev/null 2>&1; then useradd --system --user-group --shell /usr/sbin/nologin sbc-core; fi
   if ! getent group sbc-core-socket >/dev/null; then groupadd --system sbc-core-socket; fi
   chmod 0755 "$work/package/sbc-core"
@@ -469,6 +507,9 @@ if [[ $role == agent ]]; then
   if [[ -f $conf ]]; then
     runuser -u "$account" -- "$app" --config "$conf" check || fail 'Agent 配置预检失败'
   fi
+elif (( agent_only )); then
+  chmod 0711 "$work" "$work/package"
+  runuser -u "$account" -- "$app" --config "$conf" check || fail 'Agent 配置预检失败'
 fi
 
 begin_transaction
@@ -476,7 +517,7 @@ if [[ -f $work/config.json ]]; then
   if [[ -f $work/agent-ca.pem ]]; then install -m 0640 -o root -g "$account" "$work/agent-ca.pem" "$agent_ca"; fi
   install -m 0640 -o root -g "$account" "$work/config.json" "$conf"
 fi
-if [[ $role == agent ]]; then
+if (( manage_core )); then
   if [[ -n $core_config ]]; then install -m 0640 -o root -g sbc-core "$core_candidate" "$core_target"; fi
   install -m 0755 "$work/package/$core_binary" "$bin_dir/$core_binary.new"
   mv -f -- "$bin_dir/$core_binary.new" "$bin_dir/$core_binary"
@@ -497,21 +538,50 @@ if [[ -n $ticket ]]; then
   unset ticket
 fi
 systemctl daemon-reload
+if (( agent_only )); then agent_start_ns=$(date +%s%N); fi
 if ! systemctl enable "$unit" || ! systemctl start "$unit"; then fail '服务启动失败'; fi
 sleep 1
 if ! systemctl is-active --quiet "$unit"; then fail '服务启动验收失败'; fi
 if (( core_was_active )); then
   deadline=$((SECONDS + 60))
   while :; do
-    if systemctl is-active --quiet "$core_unit" && as_role status | grep -Eq '"applied":[1-9][0-9]*'; then break; fi
+    if systemctl is-active --quiet "$core_unit" && agent_status=$(as_role status) &&
+       grep -Eq '"applied":[1-9][0-9]*[,}]' <<< "$agent_status"; then break; fi
     if (( SECONDS >= deadline )); then fail '升级前运行的 Core 未恢复并应用授权'; fi
     sleep 2
   done
 fi
+if (( agent_only )); then
+  agent_sync_timeout=60
+  deadline=$((SECONDS + agent_sync_timeout))
+  agent_reported=0
+  while :; do
+    if (( retained_core_pid > 0 )); then
+      [[ $(systemctl show -p MainPID --value "$core_unit") == "$retained_core_pid" ]] || fail '仅升级 Agent 期间 Core 进程发生变化'
+    fi
+    last_sync=
+    if agent_status=$(as_role status); then
+      last_sync=$(sed -n 's/.*"last_sync":"\([^"]*\)".*/\1/p' <<< "$agent_status")
+    fi
+    if [[ -n $last_sync ]] && last_sync_ns=$(date -d "$last_sync" +%s%N) && (( last_sync_ns >= agent_start_ns )); then
+      agent_reported=1
+      if (( retained_core_pid == 0 )) || { grep -Eq '"core_online":true[,}]' <<< "$agent_status" && grep -Eq '"applied":[1-9][0-9]*[,}]' <<< "$agent_status"; }; then break; fi
+    fi
+    if (( SECONDS >= deadline )); then
+      if (( agent_reported )); then fail '新 Agent 已上报，但未连接到已应用授权的 Core'; fi
+      fail '升级后的 Agent 未成功上报'
+    fi
+    sleep 2
+  done
+  if (( retained_core_pid > 0 )); then
+    [[ $(systemctl show -p MainPID --value "$core_unit") == "$retained_core_pid" ]] || fail '仅升级 Agent 期间 Core 进程发生变化'
+  fi
+  systemctl is-active --quiet "$unit" || fail '新 Agent 在验收期间退出'
+fi
 ln -sfnT -- "$bin_dir/$binary" "$command_path"
-if [[ $role == agent ]]; then ln -sfnT -- "$bin_dir/$core_binary" "$core_command_path"; fi
+if (( manage_core )); then ln -sfnT -- "$bin_dir/$core_binary" "$core_command_path"; fi
 as_role status
 transaction=0
-if [[ $role == agent && ! -f $state/identity.json ]] && (( interactive )); then
+if [[ $role == agent && ! -f $state/identity.json ]] && (( interactive && !agent_only )); then
   printf '%s\n' '节点已安装。取得票据后运行 sudo sbc-agent enroll，并从标准输入提供票据。'
 fi

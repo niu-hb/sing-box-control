@@ -20,6 +20,7 @@ const defaultConfig = "/etc/sing-box-control/agent.json"
 const defaultCoreConfig = "/etc/sing-box-control/core.json"
 const componentName = "sbc-agent"
 const serviceUnit = componentName + ".service"
+const coreSocketGroup = "sbc-core-socket"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -62,7 +63,9 @@ func run(args []string) error {
 	}
 	if os.Geteuid() == 0 && *file == defaultConfig {
 		switch args[0] {
-		case "enroll", "status", "check", "run":
+		case "status", "run":
+			return core.RunAs(componentName, original, coreSocketGroup)
+		case "enroll", "check":
 			return core.RunAs(componentName, original)
 		}
 	}

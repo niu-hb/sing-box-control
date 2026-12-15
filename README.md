@@ -16,6 +16,8 @@ sudo bash install.sh
 
 下载新包后，可在菜单选择「升级已安装角色」，也可运行 `sudo bash install.sh upgrade` 自动识别角色。升级使用包内版本和现有服务配置。同机升级按 Control、Agent/Core 的顺序执行。
 
+同一主次版本内只更新 Agent 时，可选择「仅升级 Agent」，或执行 `sudo bash install.sh upgrade agent --agent-only`。安装器验收新 Agent 的上报和原有 Core 的连接状态，验收失败时回滚 Agent。
+
 | 组件 | 服务账户 | systemd 服务 | 命令入口与程序名 |
 | --- | --- | --- | --- |
 | Control | `sbc-control` | `sbc-control.service` | `sbc-control` |

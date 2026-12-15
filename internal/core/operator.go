@@ -10,12 +10,20 @@ import (
 	"strings"
 )
 
-func RunAs(account string, args []string) error {
+func RunAs(account string, args []string, supplementaryGroups ...string) error {
 	binary, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	child := exec.Command("/usr/sbin/runuser", append([]string{"-u", account, "--", binary}, args...)...)
+	options := []string{"-u", account}
+	if len(supplementaryGroups) != 0 {
+		options = append(options, "-g", account)
+		for _, group := range supplementaryGroups {
+			options = append(options, "-G", group)
+		}
+	}
+	options = append(options, "--", binary)
+	child := exec.Command("/usr/sbin/runuser", append(options, args...)...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return child.Run()
 }
