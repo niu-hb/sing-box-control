@@ -198,16 +198,33 @@ func remote(r *http.Request) string {
 	return host
 }
 
-func (s *Server) protected(r *http.Request) bool {
-	if r.TLS != nil {
-		return true
-	}
-	for _, ip := range s.trusted {
-		if ip.Contains(net.ParseIP(remote(r))) && r.Header.Get("X-Forwarded-Proto") == "https" {
+func (s *Server) trustedProxy(address string) bool {
+	ip := net.ParseIP(address)
+	for _, network := range s.trusted {
+		if network.Contains(ip) {
 			return true
 		}
 	}
 	return false
+}
+
+// clientAddress resolves the original client behind trusted proxies. Entries are
+// read from the right because anything before the last untrusted hop can be forged.
+func (s *Server) clientAddress(r *http.Request) string {
+	address := remote(r)
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0 && s.trustedProxy(address); i-- {
+		ip := net.ParseIP(strings.TrimSpace(hops[i]))
+		if ip == nil {
+			break
+		}
+		address = ip.String()
+	}
+	return address
+}
+
+func (s *Server) protected(r *http.Request) bool {
+	return r.TLS != nil || (s.trustedProxy(remote(r)) && r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
 func (s *Server) allowAttempt(r *http.Request, kind string) bool {
@@ -219,7 +236,7 @@ func (s *Server) allowAttempt(r *http.Request, kind string) bool {
 			delete(s.attempts, k)
 		}
 	}
-	key := kind + ":" + remote(r)
+	key := kind + ":" + s.clientAddress(r)
 	if len(s.attempts) >= 10000 || now.Before(s.attempts[key]) || now.Before(s.attempts[kind]) {
 		return false
 	}

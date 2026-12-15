@@ -101,7 +101,7 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		n.Heartbeat, n.Interval, n.Status = now, req.Interval, req.Status
 		n.Authorization = readAuthorizationStatus(r)
-		n.ReportIP = remote(r)
+		n.ReportIP = s.clientAddress(r)
 		if n.DesiredRevision == 0 {
 			m.Revision = max(m.Revision, 1)
 			n.DesiredRevision = m.Revision
