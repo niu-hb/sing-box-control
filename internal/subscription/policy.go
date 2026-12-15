@@ -93,10 +93,13 @@ func Parse(raw []byte) (Policy, error) {
 		}
 	}
 	for _, list := range [][]string{p.ForcedDirectDomains, p.ForcedProxyDomains, p.FakeIPDirectSuffixes} {
-		for _, name := range list {
-			if _, ok := Address(name); !ok || net.ParseIP(name) != nil {
+		for i, name := range list {
+			domain, ok := Address(name)
+			if !ok || net.ParseIP(name) != nil {
 				return p, errors.New("策略包含无效域名")
 			}
+			// Clients match suffixes literally, so render the normalized form that was validated.
+			list[i] = domain
 		}
 	}
 	for _, pattern := range p.FakeIPDirectRegex {

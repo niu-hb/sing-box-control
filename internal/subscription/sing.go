@@ -110,6 +110,9 @@ func singRoute(servers []string, p Policy, rulesBase string) fields {
 		rules = append(rules, fields{"ip_cidr": cidrs, "outbound": directTag})
 	}
 	rules = append(rules, fields{"rule_set": []string{"private"}, "outbound": directTag}, fields{"ip_is_private": true, "outbound": directTag})
+	if len(p.PrivateCIDRs) > 0 {
+		rules = append(rules, fields{"ip_cidr": p.PrivateCIDRs, "outbound": directTag})
+	}
 	if len(p.ForcedDirectDomains) > 0 {
 		rules = append(rules, fields{"domain_suffix": p.ForcedDirectDomains, "outbound": directTag})
 	}

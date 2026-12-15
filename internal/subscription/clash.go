@@ -68,6 +68,10 @@ func clashNode(name string, node Endpoint) (fields, error) {
 		return proxy, nil
 	}
 	proxy["sni"], proxy["password"] = node.TLS.ServerName, node.Password
+	if node.Protocol == "anytls" {
+		// Mihomo keeps UDP relay off for AnyTLS unless it is requested explicitly.
+		proxy["udp"] = true
+	}
 	if node.Protocol == "hysteria2" && node.Obfs != nil {
 		proxy["obfs"] = node.Obfs.Type
 		proxy["obfs-password"] = node.Obfs.Password

@@ -36,10 +36,12 @@ func nodeLink(name string, node Endpoint) (string, error) {
 		query.Set("type", "tcp")
 		query.Set("encryption", "none")
 		query.Set("security", "tls")
+		if node.Flow != "" {
+			query.Set("flow", node.Flow)
+		}
 		if node.TLS.Reality != nil {
 			query.Set("security", "reality")
 			query.Set("fp", "chrome")
-			query.Set("flow", node.Flow)
 			query.Set("pbk", node.TLS.Reality.PublicKey)
 			query.Set("sid", node.TLS.Reality.ShortID)
 		}
