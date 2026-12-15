@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,8 +27,8 @@ import (
 )
 
 const (
-	// Apple clients reject TLS server certificates valid for more than 825 days.
-	selfSignedDays            = 825
+	selfSignedValidity        = 825 * 24 * time.Hour
+	certificateClockSkew      = 5 * time.Minute
 	certificateReloadInterval = time.Hour
 	certificateWarningPeriod  = 30 * 24 * time.Hour
 )
@@ -60,9 +62,13 @@ func AccessSetup(cfg core.ServerConfig) (*Access, error) {
 	if err != nil {
 		return nil, err
 	}
-	// An expired certificate must not keep operators out of the panel they need for recovery.
-	if err := active.checkDates(time.Now()); err != nil {
-		log.Printf("serving the configured certificate anyway: %v", err)
+	now := time.Now()
+	if err := active.checkDates(now); err != nil {
+		if now.Before(active.Certificate.Leaf.NotBefore) {
+			return nil, err
+		}
+		// Keep the service running so it can load a renewed certificate when available.
+		log.Printf("serving the expired certificate until replacement: %v", err)
 	}
 	if first {
 		if err = core.Save(a.settingsPath(), saved); err != nil {
@@ -197,8 +203,8 @@ func (a *Access) generate(t *core.Transport) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	tmpl := x509.Certificate{Subject: pkix.Name{CommonName: u.Hostname()}, SerialNumber: serial, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.AddDate(0, 0, selfSignedDays), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	start := time.Now().Add(-certificateClockSkew)
+	tmpl := x509.Certificate{Subject: pkix.Name{CommonName: u.Hostname()}, SerialNumber: serial, NotBefore: start, NotAfter: start.Add(selfSignedValidity), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	if ip := net.ParseIP(u.Hostname()); ip != nil {
 		tmpl.IPAddresses = []net.IP{ip}
 	} else {
@@ -306,7 +312,7 @@ func (a *Access) reloadCertificate(state *accessState) *accessState {
 		log.Printf("certificate reload: %v", err)
 		return state
 	}
-	if next.Certificate.Leaf.Equal(state.Certificate.Leaf) {
+	if slices.EqualFunc(next.Certificate.Certificate, state.Certificate.Certificate, bytes.Equal) {
 		return state
 	}
 	a.active.Store(next)

@@ -336,7 +336,7 @@ rollback_runtime() {
     fi
   done
   # Leftover administrator or listener settings would block or override a retried first install.
-  if (( fresh_server_state )); then find "$state" -mindepth 1 -delete || failed=1; fi
+  if (( fresh_server_state )); then find "$state" -xdev -mindepth 1 -delete || failed=1; fi
   rm -f -- "$bin_dir/$binary.new" || failed=1
   if (( manage_core )); then rm -f -- "$bin_dir/$core_binary.new" || failed=1; fi
   systemctl daemon-reload || failed=1
@@ -441,7 +441,14 @@ fi
 
 if ! id "$account" >/dev/null 2>&1; then useradd --system --user-group --shell /usr/sbin/nologin "$account"; fi
 install -d -m 0755 /etc/sing-box-control "$bin_dir" /usr/local/bin
-if [[ $role == server && ! -f $conf ]] && { [[ ! -d $state ]] || [[ -z $(ls -A -- "$state") ]]; }; then fresh_server_state=1; fi
+if [[ $role == server && ! -f $conf && ! -L $state ]]; then
+  if [[ ! -e $state ]]; then
+    fresh_server_state=1
+  elif [[ -d $state ]]; then
+    stored_file=$(find "$state" -mindepth 1 -maxdepth 1 -printf 'present' -quit) || fail '无法检查管理端状态目录'
+    if [[ -z $stored_file ]]; then fresh_server_state=1; fi
+  fi
+fi
 install -d -m 0700 -o "$account" -g "$account" "$state"
 app="$work/package/$binary"
 as_role() {
