@@ -241,6 +241,19 @@ func BackupFiles(cfg core.ServerConfig) ([]string, error) {
 	return files, nil
 }
 
+// BackupStore leaves raw batch payloads out of snapshots. Every statistic is already
+// aggregated once the payload migrations have run, and payloads dominate the file size.
+func BackupStore(cfg core.ServerConfig) core.Store {
+	db := core.StateStore(cfg.DataDir, cfg.SQLite)
+	markers := []string{hourlyMigration, nodeHoursMigration, trafficGapsMigration, quotaTrafficMigration}
+	for i, marker := range markers {
+		markers[i] = core.Quote(marker)
+	}
+	db.SnapshotPrune = fmt.Sprintf("DELETE FROM records WHERE bucket='traffic' AND "+
+		"(SELECT count(*) FROM records WHERE bucket='settings' AND key IN (%s))=%d;", strings.Join(markers, ","), len(markers))
+	return db
+}
+
 func (a *Access) settingsPath() string { return filepath.Join(a.config.DataDir, "transport.json") }
 
 func (a *Access) listener(handler http.Handler, state *accessState) (*http.Server, net.Listener, error) {

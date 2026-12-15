@@ -23,6 +23,8 @@ type Store struct {
 	Path            string
 	Binary          string
 	SnapshotAccount string
+	// SnapshotPrune removes data from a finished snapshot without touching the live database.
+	SnapshotPrune string
 }
 type Row struct {
 	Key   string
@@ -168,5 +170,10 @@ func (s Store) Snapshot(path string) error {
 		return errors.New("snapshot target must not exist")
 	}
 	_, err := s.runAs(s.SnapshotAccount, "VACUUM INTO "+Quote(path)+";", "-readonly")
+	if err != nil || s.SnapshotPrune == "" {
+		return err
+	}
+	snapshot := Store{Path: path, Binary: s.Binary}
+	_, err = snapshot.runAs(s.SnapshotAccount, s.SnapshotPrune+"\nVACUUM;")
 	return err
 }

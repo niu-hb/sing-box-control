@@ -89,7 +89,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return core.BackupCommand(core.StateStore(c.DataDir, c.SQLite), c.DataDir, *configFile, includes, args[1:])
+		return core.BackupCommand(server.BackupStore(c), c.DataDir, *configFile, includes, args[1:])
 	}
 	db, err := core.Open(c.DataDir, c.SQLite)
 	if err != nil {

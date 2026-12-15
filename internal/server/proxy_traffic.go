@@ -40,7 +40,7 @@ func (s *Server) backfillProxyTraffic() error {
 }
 
 func (s *Server) backfillTrafficGaps() error {
-	const marker = "traffic-gaps-v1"
+	const marker = trafficGapsMigration
 	return s.db.Write(`INSERT OR IGNORE INTO traffic_gaps_daily
 SELECT CASE json_extract(j.value,'$.Source') WHEN 'net' THEN 'net' ELSE 'proxy' END, substr(r.key,1,10)
 FROM records r,json_each(r.value,'$.Traffic') j

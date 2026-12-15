@@ -7,7 +7,12 @@ import (
 )
 
 const displayedHours = 24
-const hourlyMigration = "hourly-traffic-v1"
+const (
+	hourlyMigration       = "hourly-traffic-v1"
+	nodeHoursMigration    = "node-hours-v1"
+	trafficGapsMigration  = "traffic-gaps-v1"
+	quotaTrafficMigration = "quota-traffic-v1"
+)
 
 type trafficHour struct {
 	Hour   string
@@ -27,7 +32,7 @@ func (s *Server) backfillHourlyTraffic() error {
 }
 
 func (s *Server) backfillNodeHours() error {
-	const marker = "node-hours-v1"
+	const marker = nodeHoursMigration
 	return s.db.Write(`INSERT INTO node_traffic_hourly
  SELECT json_extract(r.value,'$.NodeID'), json_extract(j.value,'$.Source'),
         json_extract(j.value,'$.Subject'), substr(r.key,1,13),

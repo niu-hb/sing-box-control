@@ -79,7 +79,7 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 
 ## 备份与恢复
 
-`sbc-agent backup` 和 `sbc-control backup` 都生成加密备份，默认从标准输入读取密码。节点端使用默认 Agent 配置时包含 Core 配置，设置了私有 CA 时一并备份。Core 引用的证书、私钥、规则集等独立文件使用可重复的 `--include` 指定。使用自定义 Agent 配置路径时，也通过 `--include` 指定 Core JSON。管理端自动包含订阅入口定义文件、托管证书，以及 `files` 模式下当前生效的证书和私钥。反向代理或证书续签服务的文件按原运维方式备份。
+`sbc-agent backup` 和 `sbc-control backup` 都生成加密备份，默认从标准输入读取密码。节点端使用默认 Agent 配置时包含 Core 配置，设置了私有 CA 时一并备份。Core 引用的证书、私钥、规则集等独立文件使用可重复的 `--include` 指定。使用自定义 Agent 配置路径时，也通过 `--include` 指定 Core JSON。管理端自动包含订阅入口定义文件、托管证书，以及 `files` 模式下当前生效的证书和私钥。反向代理或证书续签服务的文件按原运维方式备份。为控制体积，管理端备份不含原始流量批次，汇总统计、配额用量和待处理的异常批次均会保留。
 
 ```bash
 sudo sbc-agent backup --output /root/node.sbc \

@@ -244,7 +244,7 @@ func (s *Server) subscriptionUsage(u User, now time.Time) (quotaUsage, error) {
 }
 
 func (s *Server) backfillQuotaTraffic() error {
-	const marker = "quota-traffic-v1"
+	const marker = quotaTrafficMigration
 	found, err := s.db.Get("settings", marker, new(bool))
 	if err != nil || found {
 		return err

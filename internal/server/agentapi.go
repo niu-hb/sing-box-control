@@ -317,8 +317,9 @@ func trafficBatchSQL(m Model, nodeID string, b protocol.Batch, now time.Time) st
 	b.Traffic = allowed
 	key := nodeID + "/" + b.ID
 	rowKey := b.At.UTC().Format(stampKey) + "/" + key
-	onlyNew := strings.Replace(core.Put("traffic", rowKey, trafficRecord{nodeID, b}), "INSERT OR REPLACE INTO records VALUES (", "INSERT INTO records SELECT ", 1)
-	return "INSERT OR IGNORE INTO records VALUES('report'," + core.Quote(key) + ",'true');\n" +
+	// A retained payload still identifies the batch after its report ID has expired.
+	onlyNew := strings.Replace(core.Put("traffic", rowKey, trafficRecord{nodeID, b}), "INSERT OR REPLACE INTO records VALUES (", "INSERT OR IGNORE INTO records SELECT ", 1)
+	return "INSERT OR IGNORE INTO records VALUES('report'," + core.Quote(key) + "," + core.Quote(reportStamp(now)) + ");\n" +
 		strings.TrimSuffix(onlyNew, ");\n") + " WHERE changes()=1;\n" + trafficSQL(rowKey, nodeID, b.At.UTC())
 }
 
