@@ -4,7 +4,7 @@ set -euo pipefail
 src=$(realpath "$1")
 out=$(realpath -m "$2")
 version=$3
-commit=36c518d82febfc36a2ce65ab5557ab14948e9afa
+commit=b6687472371b340a3eb800beeba34d899c5df659
 test "$(git -C "$src" rev-parse HEAD)" = "$commit"
 test -z "$(git -C "$src" status --porcelain --untracked-files=no)"
 

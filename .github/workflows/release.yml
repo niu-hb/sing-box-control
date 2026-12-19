@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: SagerNet/sing-box
-          ref: 36c518d82febfc36a2ce65ab5557ab14948e9afa
+          ref: b6687472371b340a3eb800beeba34d899c5df659
           path: .sing-box-upstream
           persist-credentials: false
       - name: Build Linux releases

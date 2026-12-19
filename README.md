@@ -107,4 +107,4 @@ sbc-control probe --manager-url https://control.example --token-file /path/to/pr
 
 ## 构建
 
-本仓库的 `go test ./...` 和 `go vet ./...` 检查 Control、Agent 和 Core 公共逻辑。Core 构建脚本 `scripts/package-sbc-core.sh` 使用仓库指定的 sing-box v1.14.7 提交及其锁定依赖，在临时上游副本内启用本仓库维护的 hooks，并构建 Linux amd64、arm64 二进制。Release 同时发布构建源码和组件包校验值。
+本仓库的 `go test ./...` 和 `go vet ./...` 检查 Control、Agent 和 Core 公共逻辑。Core 构建脚本 `scripts/package-sbc-core.sh` 使用仓库指定的 sing-box v1.14.10 提交及其锁定依赖，在临时上游副本内启用本仓库维护的 hooks，并构建 Linux amd64、arm64 二进制。Release 同时发布构建源码和组件包校验值。
