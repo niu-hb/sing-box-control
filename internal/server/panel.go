@@ -23,6 +23,7 @@ type nodeView struct {
 	AuthorizationAlert                        bool
 	AuthorizationFailure                      string
 	ProbeSummary, BacklogAge                  string
+	GroupName                                 string
 	PublicEndpoints                           []publicEndpointView
 }
 type userView struct {
@@ -63,6 +64,8 @@ type pageView struct {
 	RuleHistory                                           []uint64
 	PendingNodes                                          int
 	CertificateWarning                                    string
+	Groups                                                []groupView
+	BlockedGroups                                         []string
 	AuthorizationAlerts                                   int
 	Base, CSRF, Revealed, Notice                          string
 	Secure                                                bool
@@ -176,6 +179,8 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 			}
 			m.Users[id] = user
 		}
+	case "group-create", "group-save", "group-calibrate", "group-delete":
+		err = s.updateGroup(&m, form, act, time.Now().UTC())
 	case "users-revert":
 		err = s.revertUsers(&m, form.Get("revision"))
 	case "rules-profile-title":
@@ -201,6 +206,11 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 		}
 		if err := s.reconcileQuotaBlocks(&m, now); err != nil {
 			return "", "", errors.New("已保存，流量限制将在后台重试更新")
+		}
+	}
+	if strings.HasPrefix(act, "group-") {
+		if err := s.reconcileGroups(&m, time.Now().UTC()); err != nil {
+			return "", "", errors.New("已保存，服务器组流量限制将在后台重试更新")
 		}
 	}
 	return "操作已保存", secret, nil

@@ -279,7 +279,7 @@ func (s *Server) commitReport(m Model, n Node, req protocol.Report) (protocol.Sy
 
 func (s *Server) desiredForReport(m Model, nodeID string) (*protocol.Desired, error) {
 	n := m.Nodes[nodeID]
-	if n.StopRequested || n.Applied > n.DesiredRevision {
+	if n.stopWanted() || n.Applied > n.DesiredRevision {
 		return s.stoppedAuthorization(n), nil
 	}
 	if !n.CoreRunning || n.Applied != n.DesiredRevision {

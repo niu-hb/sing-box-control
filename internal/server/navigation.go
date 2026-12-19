@@ -22,6 +22,7 @@ type panelPage struct {
 var panelNavigation = []panelPage{
 	{"overview", "概览"},
 	{"nodes", "节点"},
+	{"groups", "服务器组"},
 	{"users", "用户"},
 	{"rules", "订阅规则"},
 	{"audit", "审计"},
@@ -130,12 +131,20 @@ func (s *Server) loadPanelPage(view *pageView) error {
 	switch view.Page.Path {
 	case "overview":
 		view.CertificateWarning = s.access.certificateWarning(time.Now())
+		for _, g := range m.Groups {
+			if g.Blocked {
+				view.BlockedGroups = append(view.BlockedGroups, g.Name)
+			}
+		}
+		sort.Strings(view.BlockedGroups)
 		if err := s.loadRejectedBatches(view, m); err != nil {
 			return err
 		}
 		return s.loadTrafficPage(view, m)
 	case "nodes", "users":
 		return s.loadTrafficPage(view, m)
+	case "groups":
+		return s.loadGroupsPage(view, m)
 	case "rules":
 		view.Rules, view.Draft = m.Rules, string(m.Rules.Draft)
 		if hasPolicy(m.Rules.Draft) {
@@ -208,6 +217,7 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 			view.Online++
 		}
 		item.RX, item.TX = nodes[node.ID][0], nodes[node.ID][1]
+		item.GroupName = m.Groups[node.Group].Name
 		if view.Page.Path == "nodes" {
 			populateProbeView(&item, probeEnabled, targets, snapshot, now)
 		}
@@ -282,6 +292,8 @@ func panelActionDestination(action string) string {
 	switch {
 	case strings.HasPrefix(action, "node-"):
 		return "nodes"
+	case strings.HasPrefix(action, "group-"):
+		return "groups"
 	case strings.HasPrefix(action, "batch-"):
 		return "overview"
 	case strings.HasPrefix(action, "user-"), action == "users-revert":
@@ -299,7 +311,7 @@ func (s *Server) redirectWithFeedback(w http.ResponseWriter, r *http.Request, de
 	if r.PostForm.Get("action") == "user-archive" {
 		query.Set("archived", "1")
 	}
-	if destination == "nodes" || destination == "users" {
+	if destination == "nodes" || destination == "users" || destination == "groups" {
 		if selected := r.PostForm.Get("id"); idPattern.MatchString(selected) {
 			query.Set("selected", selected)
 		}

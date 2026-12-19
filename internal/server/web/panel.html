@@ -12,6 +12,7 @@
 {{if .Notice}}<div class="notice" role="status">{{.Notice}}{{if .Revealed}}<label>请立即复制，此值只显示一次<input readonly value="{{.Revealed}}" data-select></label>{{end}}</div>{{end}}
 {{if eq .Page.Path "overview"}}{{template "overview" .}}
 {{else if eq .Page.Path "nodes"}}{{template "nodes" .}}
+{{else if eq .Page.Path "groups"}}{{template "groups" .}}
 {{else if eq .Page.Path "users"}}{{if .Period}}{{template "user-traffic" .}}{{else}}{{template "users" .}}{{end}}
 {{else if eq .Page.Path "rules"}}{{template "rules" .}}
 {{else if eq .Page.Path "audit"}}{{template "audit" .}}

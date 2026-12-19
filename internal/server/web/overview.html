@@ -1,6 +1,7 @@
 {{define "overview"}}
 <section id="overview">
 {{with .CertificateWarning}}<p class="warning" role="status">{{.}}</p>{{end}}
+{{range .BlockedGroups}}<p class="warning" role="status">服务器组 {{.}} 已达到流量上限，组内节点的代理服务已停止。<a href="{{$.Base}}groups">查看服务器组</a></p>{{end}}
 <p class="overview-note subtext">当月流量 · UTC</p>
 <div class="metrics overview-metrics">
 <article><p>节点数量</p><strong>{{len .Nodes}} <small>在线 {{.Online}}</small></strong><div class="metric-line"></div></article>

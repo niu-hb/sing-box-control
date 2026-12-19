@@ -31,18 +31,20 @@ var pages = template.Must(template.New("panel").Funcs(template.FuncMap{
 		}
 		return t.Local().Format("01-02 15:04:05")
 	},
-	"bytes": func(n uint64) string {
-		v := float64(n)
-		units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
-		for _, u := range units[:6] {
-			if v < 1024 {
-				return fmt.Sprintf("%.1f %s", v, u)
-			}
-			v /= 1024
-		}
-		return fmt.Sprintf("%.1f EiB", v)
-	},
+	"bytes": formatBytes,
 }).ParseFS(assets, "web/*.html"))
+
+func formatBytes(n uint64) string {
+	v := float64(n)
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
+	for _, u := range units[:6] {
+		if v < 1024 {
+			return fmt.Sprintf("%.1f %s", v, u)
+		}
+		v /= 1024
+	}
+	return fmt.Sprintf("%.1f EiB", v)
+}
 
 type session struct {
 	Feedback        map[string]panelFeedback

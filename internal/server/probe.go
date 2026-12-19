@@ -43,7 +43,7 @@ func probeEndpoints(m Model, u User) map[string]subscription.Endpoint {
 	items := map[string]subscription.Endpoint{}
 	for _, id := range u.Nodes {
 		n, ok := m.Nodes[id]
-		if !ok || n.Archived || n.Revoked || n.Drained || n.StopRequested {
+		if !ok || n.Archived || n.Revoked || n.Drained || n.stopWanted() {
 			continue
 		}
 		// An Agent can be offline while its independent Core still accepts connections.

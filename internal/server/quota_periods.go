@@ -280,7 +280,10 @@ func (s *Server) maintainQuotas(now time.Time) error {
 	if err := s.refreshQuotaPeriods(m, now); err != nil {
 		return err
 	}
-	return s.reconcileQuotaBlocks(&m, now)
+	if err := s.reconcileQuotaBlocks(&m, now); err != nil {
+		return err
+	}
+	return s.reconcileGroups(&m, now)
 }
 
 func (s *Server) runQuotaMaintenance(ctx context.Context) {

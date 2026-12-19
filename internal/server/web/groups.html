@@ -1,0 +1,55 @@
+{{define "groups"}}
+<section id="groups">
+<div class="card">
+<form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>组名称<input name="name" required maxlength="120" placeholder="例如服务商名称"></label><button class="primary" name="action" value="group-create">新建服务器组</button></form>
+<div class="scroll"><table><thead><tr><th>服务器组</th><th>节点</th><th>统计来源</th><th>计量方式</th><th>本周期</th><th>已用 / 上限</th><th>状态</th></tr></thead><tbody>
+{{range .Groups}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.Name}}</a></th><td>{{len .Usage.Members}}</td><td>{{.SourceLabel}}</td><td>{{.DirectionLabel}}</td><td>{{.Usage.PeriodLabel}}</td><td>{{bytes .Usage.Used}} / {{.LimitLabel}}{{if .Usage.Limit}} · {{.Usage.Percent}}%{{end}}</td><td{{if .Blocked}} class="danger"{{end}}>{{if .Blocked}}已超限，代理已停{{else if .Usage.Limit}}正常{{else}}仅统计{{end}}</td></tr>
+{{else}}<tr><td colspan="7" class="empty">还没有服务器组。共享同一份流量的服务器可以放进一个组。</td></tr>{{end}}</tbody></table></div></div>
+{{range .Groups}}{{if eq .ID $.Selected}}{{$group := .}}
+<div class="record-layout">
+<div class="card record-card"><h2>{{.Name}}</h2>
+{{if .Blocked}}<p class="warning" role="status">已达到流量上限，组内节点的代理服务已停止。新周期开始、调高上限或校准用量后自动恢复。</p>{{end}}
+<p class="subtext">本周期 {{.Usage.PeriodLabel}} · 已用 <strong>{{bytes .Usage.Used}}</strong> / {{.LimitLabel}}{{if .Usage.Adjust}}（采集 {{bytes .Usage.Measured}}，校准 {{.Usage.AdjustLabel}}）{{end}}</p>
+<form class="node-settings user-quota-form" method="post" action="{{$.Base}}action" data-traffic-plan><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<label>组名称<input name="name" value="{{.Name}}" required maxlength="120"></label>
+<label>统计来源<select name="source"><option value="net"{{if ne .Source "proxy"}} selected{{end}}>网卡流量</option><option value="proxy"{{if eq .Source "proxy"}} selected{{end}}>sing-box 代理流量</option></select></label>
+<p class="subtext">网卡流量包含扫描、攻击和系统更新等全部流量，最接近服务商计费。sing-box 代理流量只统计用户代理，按中转估算：每个字节入站、出站各计一次。节点需配置网卡才有网卡流量。</p>
+<label>计量方式<select name="direction">
+<option value="total"{{if eq .Direction "total"}} selected{{end}}>双向合计</option>
+<option value="tx"{{if eq .Direction "tx"}} selected{{end}}>仅出站</option>
+<option value="rx"{{if eq .Direction "rx"}} selected{{end}}>仅入站</option>
+<option value="max"{{if eq .Direction "max"}} selected{{end}}>入站与出站取较大值</option>
+</select></label>
+<p class="subtext">按服务商的计费口径选择。取较大值时逐台计算后再合计。</p>
+<label>重置周期<select name="traffic_mode">
+<option value="calendar"{{if eq .Plan.Mode "calendar"}} selected{{end}}>每自然月</option>
+<option value="monthly"{{if eq .Plan.Mode "monthly"}} selected{{end}}>按开始时间每月</option>
+<option value="fixed"{{if eq .Plan.Mode "fixed"}} selected{{end}}>固定期限</option>
+</select></label>
+<p class="subtext" data-traffic-note="calendar" hidden>每月 1 日 00:00（UTC）重置。</p>
+<p class="subtext" data-traffic-note="monthly" hidden>按所选开始时间每月重置，短月在月末重置。填写服务商的账单日。</p>
+<p class="subtext" data-traffic-note="fixed" hidden>期限最长 365 天，到期后不再限制。</p>
+<label data-traffic-start hidden>开始时间（UTC）<input name="traffic_start" type="datetime-local" value="{{.StartInput}}" disabled></label>
+<label data-traffic-end hidden>结束时间（UTC）<input name="traffic_end" type="datetime-local" value="{{.EndInput}}" data-saved-end="{{.EndInput}}" disabled></label>
+<label>流量上限<input name="traffic_quota_amount" inputmode="decimal" pattern="[0-9]+([.][0-9]+)?" maxlength="42" placeholder="留空或 0 只统计不限制" value="{{.Plan.QuotaInput}}"></label>
+<label>单位<select name="traffic_quota_unit"><option value="G"{{if ne .Plan.QuotaUnit "M"}} selected{{end}}>G</option><option value="M"{{if and .Plan.QuotaBytes (eq .Plan.QuotaUnit "M")}} selected{{end}}>M</option></select></label>
+<p class="subtext">达到上限后停止组内所有节点的代理服务。被攻击产生的网卡流量无法靠停止代理阻止，建议预留余量。</p>
+<fieldset><legend>组内节点</legend><div class="checks">{{range $.Nodes}}<label class="check"><input type="checkbox" name="node" value="{{.ID}}"{{if eq .Group $group.ID}} checked{{end}}>{{.DisplayName}}{{if and .GroupName (ne .Group $group.ID)}}（当前在 {{.GroupName}}）{{end}}</label>{{else}}<span class="empty">还没有节点。</span>{{end}}</div></fieldset>
+<p class="subtext">每个节点只能属于一个组，勾选其他组的节点会将其移入本组。</p>
+<div class="action-row"><button class="primary" name="action" value="group-save">保存服务器组</button><button class="danger" name="action" value="group-delete" data-confirm="删除服务器组后，组内节点不再受组流量上限限制。继续吗？">删除服务器组</button></div>
+</form>
+</div>
+<div class="card record-card"><h2>本周期用量</h2>
+<div class="scroll"><table><thead><tr><th>节点</th><th>计量用量</th></tr></thead><tbody>
+{{range .Usage.Members}}<tr><th><a href="{{$.Base}}nodes?selected={{.ID}}">{{.Name}}</a></th><td>{{bytes .Used}}</td></tr>
+{{else}}<tr><td colspan="2" class="empty">组内还没有节点。</td></tr>{{end}}
+</tbody></table></div>
+<form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<label>服务商面板本周期已用<input name="calibrate_amount" inputmode="decimal" pattern="[0-9]+([.][0-9]+)?" maxlength="42" placeholder="留空清除校准"></label>
+<label>单位<select name="calibrate_unit"><option value="G">G</option><option value="M">M</option></select></label>
+<button name="action" value="group-calibrate">校准用量</button></form>
+<p class="subtext">按服务商面板的数值修正本周期已用量，用于补齐建组前或监控中断期间的流量。新周期开始或更改统计来源、计量方式后，校准值自动清除。</p>
+</div></div>
+{{end}}{{end}}
+</section>
+{{end}}

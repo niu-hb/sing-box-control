@@ -104,7 +104,7 @@ document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
     const edit = operation?.value === "edit";
     if (edit !== editing) {
       start.value = edit ? (start.dataset.currentStart || initialStart) : initialStart;
-      customEnd = edit ? end.dataset.currentEnd || "" : "";
+      customEnd = edit ? end.dataset.currentEnd || "" : end.dataset.savedEnd || "";
       editing = edit;
     }
     const rolling = mode.value === "monthly";

@@ -26,7 +26,13 @@ type Node struct {
 	Authorization                                     protocol.AuthorizationStatus `json:",omitzero"`
 	AuthorizationMismatch                             bool                         `json:",omitempty"`
 	Endpoints                                         []subscription.Endpoint
+	Group                                             string `json:",omitempty"`
+	// GroupBlocked stops the Core while its group is over the allowance. It is kept
+	// apart from StopRequested so an administrator's own stop survives recovery.
+	GroupBlocked bool `json:",omitempty"`
 }
+
+func (n Node) stopWanted() bool { return n.StopRequested || n.GroupBlocked }
 
 func (n Node) DisplayName() string {
 	if n.Name != "" {
@@ -72,6 +78,7 @@ type Model struct {
 	Bootstrapped  bool
 	Nodes         map[string]Node
 	Users         map[string]User
+	Groups        map[string]NodeGroup `json:",omitempty"`
 	Revision      uint64
 	Rules         Rules
 	Audit         []string
@@ -87,6 +94,9 @@ func model(db core.Store) (Model, error) {
 		return m, errors.New("旧版状态目录不能用于本迭代，请备份后配置新状态目录")
 	}
 	m.Version = modelVersion
+	if m.Groups == nil {
+		m.Groups = map[string]NodeGroup{}
+	}
 	return m, nil
 }
 func CheckState(db core.Store) error {
@@ -139,7 +149,7 @@ func (n Node) authorizationResyncing() bool {
 }
 
 func (s *Server) nodeOnline(n Node, now time.Time) bool {
-	return !n.StopRequested && n.CoreRunning && n.Applied > 0 && !n.authorizationResyncing() && s.agentOnline(n, now)
+	return !n.stopWanted() && n.CoreRunning && n.Applied > 0 && !n.authorizationResyncing() && s.agentOnline(n, now)
 }
 
 func (s *Server) agentOnline(n Node, now time.Time) bool {

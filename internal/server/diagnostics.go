@@ -37,9 +37,11 @@ func (s *Server) nodeDiagnostics(n Node, now time.Time) nodeView {
 	switch {
 	case !s.agentOnline(n, now):
 		view.CoreState, view.AuthorizationState = "待确认", "待确认"
+	case n.CoreStopped && n.GroupBlocked && !n.StopRequested:
+		view.CoreState, view.AuthorizationState = "组流量超限已停", "代理已停"
 	case n.CoreStopped:
 		view.CoreState, view.AuthorizationState = "已关机", "代理已停"
-	case n.StopRequested:
+	case n.stopWanted():
 		view.CoreState, view.AuthorizationState = "关机待确认", "等待撤销"
 	case n.CoreRunning && n.authorizationResyncing():
 		view.CoreState, view.AuthorizationState = "运行中", "授权重同步中"
@@ -51,7 +53,7 @@ func (s *Server) nodeDiagnostics(n Node, now time.Time) nodeView {
 	default:
 		view.CoreState, view.AuthorizationState = "未运行或不可达", "待确认"
 	}
-	if s.agentOnline(n, now) && !n.StopRequested && !n.CoreStopped && n.DesiredRevision != 0 &&
+	if s.agentOnline(n, now) && !n.stopWanted() && !n.CoreStopped && n.DesiredRevision != 0 &&
 		n.Authorization.FailedRevision == n.DesiredRevision && n.Authorization.ConsecutiveFailures >= authorizationAlertFailures {
 		view.AuthorizationAlert = true
 		view.AuthorizationState = "授权持续应用失败"
@@ -90,7 +92,7 @@ func populateProbeView(view *nodeView, enabled bool, targets map[string]subscrip
 	expected, ok, failed := 0, 0, 0
 	for _, e := range view.Endpoints {
 		row := publicEndpointView{Endpoint: e, ProbeLabel: "待拨测"}
-		if !e.Published || view.Drained || view.Archived || view.Revoked || view.StopRequested {
+		if !e.Published || view.Drained || view.Archived || view.Revoked || view.stopWanted() {
 			row.ProbeLabel = "未参与拨测"
 		} else if !enabled {
 			row.ProbeLabel = "未配置"
@@ -150,7 +152,7 @@ func (s *Server) userNodeAccess(n Node, authorized bool, now time.Time) string {
 		return "节点凭证已撤销"
 	case !s.agentOnline(n, now):
 		return "Agent 心跳不可用，授权待确认"
-	case n.CoreStopped || n.StopRequested:
+	case n.CoreStopped || n.stopWanted():
 		return "节点已关机或正在关机"
 	case !n.CoreRunning:
 		return "Core 未运行或不可达"
