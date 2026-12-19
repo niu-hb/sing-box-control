@@ -100,17 +100,20 @@ func (g NodeGroup) EndInput() string {
 type groupMemberUsage struct {
 	ID, Name string
 	Used     uint64
+	Former   bool
 }
 
 type groupUsage struct {
 	Start, End     time.Time
+	Active, Ended  bool
+	MemberCount    int
 	Measured, Used uint64
 	Adjust         int64
 	Limit          uint64
 	Members        []groupMemberUsage
 }
 
-func (u groupUsage) exceeded() bool { return u.Limit != 0 && u.Used >= u.Limit }
+func (u groupUsage) exceeded() bool { return u.Active && u.Limit != 0 && u.Used >= u.Limit }
 
 func (u groupUsage) Percent() uint64 {
 	if u.Limit == 0 {
@@ -143,15 +146,29 @@ func (u groupUsage) AdjustLabel() string {
 	return "+" + formatBytes(uint64(u.Adjust))
 }
 
-func (m Model) groupMembers(id string) []Node {
-	var members []Node
-	for _, n := range m.Nodes {
-		if !n.Archived && n.Group == id {
-			members = append(members, n)
-		}
+// Membership changes take effect at the next hour boundary because counters
+// cannot split an hour. Existing groups with no recorded start keep their
+// historical accounting, and the first assignment includes existing traffic.
+type groupMembership struct {
+	Group, From, To string
+}
+
+func (n *Node) changeGroup(group string, now time.Time) {
+	if n.Group == group {
+		return
 	}
-	slices.SortFunc(members, func(a, b Node) int { return strings.Compare(a.DisplayName(), b.DisplayName()) })
-	return members
+	boundary := now.UTC().Truncate(time.Hour)
+	if !now.Equal(boundary) {
+		boundary = boundary.Add(time.Hour)
+	}
+	hour := boundary.Format(core.TrafficHourLayout)
+	if n.Group != "" && n.GroupSince < hour {
+		n.GroupHistory = append(n.GroupHistory, groupMembership{Group: n.Group, From: n.GroupSince, To: hour})
+	}
+	if n.Group != "" || n.GroupSince != "" {
+		n.GroupSince = hour
+	}
+	n.Group = group
 }
 
 // metered converts one server's counters into the provider's billing metric.
@@ -205,42 +222,34 @@ SELECT node,sum(rx) rx,sum(tx) tx FROM (SELECT * FROM snapshots UNION ALL SELECT
 func (s *Server) groupUsage(m Model, g NodeGroup, now time.Time) (groupUsage, error) {
 	usage := groupUsage{}
 	usage.Start, usage.End = g.Plan.window(now)
+	usage.Ended = !usage.End.IsZero() && !now.Before(usage.End)
+	usage.Active = !now.Before(usage.Start) && !usage.Ended
 	if g.Plan.QuotaBytes != nil {
 		usage.Limit = *g.Plan.QuotaBytes
 	}
-	members := m.groupMembers(g.ID)
-	ids := make([]string, len(members))
-	for i, n := range members {
-		ids[i] = n.ID
-		usage.Members = append(usage.Members, groupMemberUsage{ID: n.ID, Name: n.DisplayName()})
+	from := usage.Start.UTC().Truncate(time.Hour).Format(core.TrafficHourLayout)
+	to := groupOpenHourBound
+	if !usage.End.IsZero() {
+		end := usage.End.UTC()
+		if !end.Equal(end.Truncate(time.Hour)) {
+			end = end.Add(time.Hour)
+		}
+		to = end.Format(core.TrafficHourLayout)
 	}
-	if len(ids) != 0 {
-		// Hourly data cannot split the first hour, so count it whole rather than under-report.
-		from := usage.Start.UTC().Truncate(time.Hour).Format(core.TrafficHourLayout)
-		to := groupOpenHourBound
-		if !usage.End.IsZero() {
-			to = usage.End.UTC().Format(core.TrafficHourLayout)
-			if !usage.End.Equal(usage.End.Truncate(time.Hour)) {
-				to = usage.End.UTC().Add(time.Hour).Format(core.TrafficHourLayout)
-			}
-		}
-		var rows []struct {
-			Node   string
-			RX, TX uint64
-		}
-		if err := s.db.Query(groupTrafficSQL(g.Source, ids, from, to), &rows); err != nil {
+	for _, n := range m.Nodes {
+		member, found, err := s.groupNodeUsage(g, n, from, to)
+		if err != nil {
 			return usage, err
 		}
-		for _, row := range rows {
-			used := g.metered(row.RX, row.TX)
-			usage.Measured += used
-			for i := range usage.Members {
-				if usage.Members[i].ID == row.Node {
-					usage.Members[i].Used = used
-				}
-			}
+		if found {
+			usage.Members = append(usage.Members, member)
+			usage.Measured += member.Used
+		}
+		if n.Group == g.ID && !n.Archived {
+			usage.MemberCount++
 		}
 	}
+	slices.SortFunc(usage.Members, func(a, b groupMemberUsage) int { return strings.Compare(a.Name, b.Name) })
 	usage.Used = usage.Measured
 	if g.AdjustStart == usage.Start.Unix() && g.AdjustBytes != 0 {
 		usage.Adjust = g.AdjustBytes
@@ -251,6 +260,35 @@ func (s *Server) groupUsage(m Model, g NodeGroup, now time.Time) (groupUsage, er
 		}
 	}
 	return usage, nil
+}
+
+func (s *Server) groupNodeUsage(g NodeGroup, n Node, from, to string) (groupMemberUsage, bool, error) {
+	current := n.Group == g.ID
+	member := groupMemberUsage{ID: n.ID, Name: n.DisplayName(), Former: !current || n.Archived}
+	periods := slices.Clone(n.GroupHistory)
+	if current {
+		periods = append(periods, groupMembership{Group: g.ID, From: n.GroupSince, To: groupOpenHourBound})
+	}
+	var rx, tx uint64
+	found := current && !n.Archived
+	for _, period := range periods {
+		start, end := max(from, period.From), min(to, period.To)
+		if period.Group != g.ID || start >= end {
+			continue
+		}
+		var rows []struct {
+			RX, TX uint64
+		}
+		if err := s.db.Query(groupTrafficSQL(g.Source, []string{n.ID}, start, end), &rows); err != nil {
+			return member, false, err
+		}
+		for _, row := range rows {
+			found = true
+			rx, tx = rx+row.RX, tx+row.TX
+		}
+	}
+	member.Used = g.metered(rx, tx)
+	return member, found, nil
 }
 
 // reconcileGroups stops every node of a group that reached its allowance and
@@ -335,9 +373,10 @@ func (s *Server) updateGroup(m *Model, form url.Values, act string, now time.Tim
 	case "group-delete":
 		for nodeID, n := range m.Nodes {
 			if n.Group == id {
-				n.Group = ""
-				m.Nodes[nodeID] = n
+				n.changeGroup("", now)
 			}
+			n.GroupHistory = slices.DeleteFunc(n.GroupHistory, func(period groupMembership) bool { return period.Group == id })
+			m.Nodes[nodeID] = n
 		}
 		delete(m.Groups, id)
 		form.Del("id")
@@ -402,9 +441,9 @@ func (s *Server) saveGroup(m *Model, g *NodeGroup, form url.Values, now time.Tim
 		}
 		switch {
 		case members[nodeID]:
-			n.Group = g.ID
+			n.changeGroup(g.ID, now)
 		case n.Group == g.ID:
-			n.Group = ""
+			n.changeGroup("", now)
 		}
 		m.Nodes[nodeID] = n
 	}

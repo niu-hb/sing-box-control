@@ -19,7 +19,7 @@
 </div>
 {{if .Groups}}<div class="card overview-groups"><div class="tools"><h2>服务器组用量</h2></div>
 <div class="scroll"><table><thead><tr><th>服务器组</th><th>状态</th><th>已用 / 上限</th><th>本周期（UTC）</th></tr></thead><tbody>
-{{range .Groups}}<tr><th><a href="{{$.Base}}groups?selected={{.ID}}">{{.Name}}</a></th><td{{if .Blocked}} class="danger"{{end}}>{{if .Blocked}}已超限停机{{else}}正常{{end}}</td><td>{{bytes .Usage.Used}} / {{.LimitLabel}} · {{.Usage.Percent}}%</td><td>{{.Usage.ShortPeriodLabel}}</td></tr>{{end}}
+{{range .Groups}}<tr><th><a href="{{$.Base}}groups?selected={{.ID}}">{{.Name}}</a></th><td{{if .Blocked}} class="danger"{{end}}>{{if .Blocked}}已超限停机{{else if .Usage.Ended}}已到期{{else if not .Usage.Active}}未开始{{else}}正常{{end}}</td><td>{{bytes .Usage.Used}} / {{.LimitLabel}} · {{.Usage.Percent}}%</td><td>{{.Usage.ShortPeriodLabel}}</td></tr>{{end}}
 </tbody></table></div></div>{{end}}
 <div class="card" id="pending"><h2>待处理</h2>
 <ul>{{range .Nodes}}{{if .Removing}}<li><a href="{{$.Base}}nodes?selected={{.ID}}">{{.DisplayName}} · 等待移除回执</a></li>{{end}}{{end}}</ul>

@@ -26,7 +26,9 @@ type Node struct {
 	Authorization                                     protocol.AuthorizationStatus `json:",omitzero"`
 	AuthorizationMismatch                             bool                         `json:",omitempty"`
 	Endpoints                                         []subscription.Endpoint
-	Group                                             string `json:",omitempty"`
+	Group                                             string            `json:",omitempty"`
+	GroupSince                                        string            `json:",omitempty"`
+	GroupHistory                                      []groupMembership `json:",omitempty"`
 	// GroupBlocked stops the Core while its group is over the allowance. It is kept
 	// apart from StopRequested so an administrator's own stop survives recovery.
 	GroupBlocked bool `json:",omitempty"`
