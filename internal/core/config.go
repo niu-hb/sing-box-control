@@ -4,7 +4,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -86,8 +85,6 @@ func (c AgentConfig) Validate() error {
 	}
 	return nil
 }
-
-func Loopback(host string) bool { return net.ParseIP(host).IsLoopback() }
 
 func Origin(value string) (*url.URL, error) {
 	u, err := url.Parse(value)
