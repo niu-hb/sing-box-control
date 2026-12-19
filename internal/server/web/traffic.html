@@ -1,0 +1,37 @@
+{{define "traffic-row"}}<td>{{bytes .NetRX}}</td><td>{{bytes .NetTX}}</td><td><strong>{{bytes .NetTotal}}</strong></td><td>{{bytes .ProxyRX}}</td><td>{{bytes .ProxyTX}}</td><td><strong>{{bytes .ProxyTotal}}</strong></td>{{end}}
+{{define "traffic-head"}}<th>网卡接收</th><th>网卡发送</th><th>网卡合计</th><th>代理接收</th><th>代理发送</th><th>代理合计</th>{{end}}
+{{define "traffic"}}{{$st := .Stats}}
+<section id="traffic">
+<div class="card"><form class="inline tools" method="get" action="{{.Base}}traffic">
+<label>月份（UTC）<select name="month">{{range $st.Months}}<option value="{{.}}"{{if eq . $st.Month}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>服务器组<select name="group"><option value="">全部</option>{{range $st.GroupOptions}}<option value="{{.ID}}"{{if eq .ID $st.Group}} selected{{end}}>{{.Name}}</option>{{end}}<option value="none"{{if eq $st.Group "none"}} selected{{end}}>未分组</option></select></label>
+<label>节点<select name="node"><option value="">全部</option>{{range $st.NodeOptions}}<option value="{{.ID}}"{{if eq .ID $st.Node}} selected{{end}}>{{.DisplayName}}</option>{{end}}</select></label>
+<button class="primary">筛选</button>{{if or $st.Group $st.Node}}<a href="{{.Base}}traffic?month={{$st.Month}}">清除筛选</a>{{end}}
+</form></div>
+<p class="overview-note subtext">{{$st.Month}} 自然月 · UTC · {{if $st.Node}}单个节点{{else if $st.Group}}所选服务器组{{else}}所有机器{{end}} · 按节点当前所属的组归集</p>
+<div class="metrics overview-metrics">
+<article><p>网卡接收</p><strong>{{bytes $st.Total.NetRX}}</strong><div class="metric-line down"></div></article>
+<article><p>网卡发送</p><strong>{{bytes $st.Total.NetTX}}</strong><div class="metric-line up"></div></article>
+<article><p>网卡合计</p><strong>{{bytes $st.Total.NetTotal}}</strong><div class="metric-line"></div></article>
+<article><p>代理接收</p><strong>{{bytes $st.Total.ProxyRX}}</strong><div class="metric-line down"></div></article>
+<article><p>代理发送</p><strong>{{bytes $st.Total.ProxyTX}}</strong><div class="metric-line up"></div></article>
+<article><p>代理合计</p><strong>{{bytes $st.Total.ProxyTotal}}</strong><div class="metric-line"></div></article>
+</div>
+<div class="trend-grid">
+<div class="card trend-card"><div class="trend-heading"><h2>网卡流量</h2><p class="subtext">每日 · UTC</p></div><div class="series-legend"><span class="receive">● 接收</span><span class="transmit">◆ 发送</span></div>
+<canvas class="trend-canvas" data-traffic-chart="{{range $st.NetDays}}{{.Day}},{{.RX}},{{.TX}};{{end}}" role="img" aria-label="{{$st.Month}} 每日网卡接收与发送流量折线图"></canvas></div>
+<div class="card trend-card"><div class="trend-heading"><h2>sing-box 代理流量</h2><p class="subtext">每日 · UTC</p></div><div class="series-legend"><span class="receive">● 接收</span><span class="transmit">◆ 发送</span></div>
+<canvas class="trend-canvas" data-traffic-chart="{{range $st.ProxyDays}}{{.Day}},{{.RX}},{{.TX}};{{end}}" role="img" aria-label="{{$st.Month}} 每日代理接收与发送流量折线图"></canvas></div>
+</div>
+<div class="card"><div class="tools"><h2>按组汇总</h2></div>
+<div class="scroll"><table><thead><tr><th>服务器组</th><th>节点</th>{{template "traffic-head"}}</tr></thead><tbody>
+{{range $st.GroupRows}}<tr><th><a href="{{$.Base}}traffic?month={{$st.Month}}&amp;group={{.ID}}">{{.Name}}</a></th><td>{{.Nodes}}</td>{{template "traffic-row" .}}</tr>
+{{else}}<tr><td colspan="8" class="empty">筛选范围内没有节点。</td></tr>{{end}}</tbody>
+<tfoot><tr><th>{{if or $st.Group $st.Node}}筛选范围合计{{else}}所有机器总和{{end}}</th><td>{{len $st.NodeRows}}</td>{{template "traffic-row" $st.Total}}</tr></tfoot></table></div></div>
+<div class="card"><div class="tools"><h2>单机节点</h2></div>
+<div class="scroll"><table><thead><tr><th>节点</th><th>服务器组</th>{{template "traffic-head"}}</tr></thead><tbody>
+{{range $st.NodeRows}}<tr><th><a href="{{$.Base}}traffic?month={{$st.Month}}&amp;node={{.ID}}">{{.Name}}</a></th><td>{{.GroupName}}</td>{{template "traffic-row" .}}</tr>
+{{else}}<tr><td colspan="8" class="empty">筛选范围内没有节点。</td></tr>{{end}}</tbody>
+<tfoot><tr><th>{{if or $st.Group $st.Node}}筛选范围合计{{else}}所有机器总和{{end}}</th><td></td>{{template "traffic-row" $st.Total}}</tr></tfoot></table></div></div>
+</section>
+{{end}}

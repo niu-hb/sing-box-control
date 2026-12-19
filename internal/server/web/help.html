@@ -25,6 +25,7 @@
 <p>概览显示 UTC 当月累计和最近 7 天趋势，无数据日期按 0 展示。用户页可进入单独的流量明细，查看最近 24 小时或 30 天。</p>
 <dl>
 <div><dt><code>interface</code> 与 <code>vnstat</code></dt><dd>指定要统计的网卡及 vnStat 命令。管理端按节点保存 vnStat 快照再合计。未使用 vnStat 时，Agent 从 Linux 网卡计数器计算增量。</dd></div>
+<div><dt>流量统计</dt><dd>「流量统计」页面按 UTC 自然月汇总网卡流量和 sing-box 代理流量，默认当月，可回看近 12 个月。可按服务器组、未分组或单个节点筛选，分别列出按组汇总、单机节点和所有机器总和。分组按节点当前所属的组归集，节点换组后历史流量随之计入新组。</dd></div>
 <div><dt>用户流量</dt><dd>sbc-core 按用户累计字节数，Agent 上报采样增量，Control 按采样结束时间归属周期。异常批次可从概览的「待处理」进入查看。</dd></div>
 <div><dt>待传流量与公网拨测</dt><dd>待传显示上次上报确认后仍在队列中的流量批次数。公网拨测由独立主机通过实际代理连接发起，结果按节点协议入口展示。</dd></div>
 <div><dt><code>singbox_sample_interval</code> 与 <code>report_interval</code></dt><dd>分别设置采样和上报间隔，默认 10 秒和 30 秒。断线期间已采集的数据会在恢复后补报。</dd></div>

@@ -223,7 +223,9 @@ function drawTrafficChart(canvas, rows) {
   }
   ctx.textAlign = "center";
   rows.forEach(({ day }, i) => {
-    const showLabel = width < 230 ? i === 0 || i === rows.length - 1 : width >= 360 || i % 2 === 0;
+    // Thin out labels by available width so a month of days stays readable.
+    const stride = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor(width / 48))));
+    const showLabel = width < 230 ? i === 0 || i === rows.length - 1 : i % stride === 0;
     if (showLabel) ctx.fillText(day, x(i), bottom + 15);
   });
   for (const [key, color] of [["rx", "#55d8bf"], ["tx", "#8ab7fa"]]) {

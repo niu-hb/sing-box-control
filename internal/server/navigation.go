@@ -23,6 +23,7 @@ var panelNavigation = []panelPage{
 	{"overview", "概览"},
 	{"nodes", "节点"},
 	{"groups", "服务器组"},
+	{"traffic", "流量统计"},
 	{"users", "用户"},
 	{"rules", "订阅规则"},
 	{"audit", "审计"},
@@ -107,6 +108,7 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, se session, page p
 		Base: s.panelPath(), CSRF: se.CSRF, Secure: s.protected(r), Page: page,
 		Selected: r.URL.Query().Get("selected"),
 		Period:   r.URL.Query().Get("period"), ShowArchived: r.URL.Query().Get("archived") == "1",
+		Month: r.URL.Query().Get("month"), GroupFilter: r.URL.Query().Get("group"), NodeFilter: r.URL.Query().Get("node"),
 		Navigation: panelNavigation, Notice: result.Notice, Revealed: result.Revealed, QuotaPause: result.QuotaPause,
 	}
 	if err := s.loadPanelPage(&view); err != nil {
@@ -145,6 +147,8 @@ func (s *Server) loadPanelPage(view *pageView) error {
 		return s.loadTrafficPage(view, m)
 	case "groups":
 		return s.loadGroupsPage(view, m)
+	case "traffic":
+		return s.loadTrafficStats(view, m, time.Now().UTC())
 	case "rules":
 		view.Rules, view.Draft = m.Rules, string(m.Rules.Draft)
 		if hasPolicy(m.Rules.Draft) {

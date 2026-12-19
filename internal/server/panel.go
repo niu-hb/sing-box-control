@@ -65,6 +65,8 @@ type pageView struct {
 	PendingNodes                                          int
 	CertificateWarning                                    string
 	Groups                                                []groupView
+	Month, GroupFilter, NodeFilter                        string
+	Stats                                                 *trafficStats
 	BlockedGroups                                         []string
 	AuthorizationAlerts                                   int
 	Base, CSRF, Revealed, Notice                          string
