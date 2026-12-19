@@ -161,11 +161,11 @@ func (st *trafficStats) buildRows(m Model, perNode map[string]trafficTotals) {
 	groups := map[string]*trafficStatsRow{}
 	for _, n := range m.Nodes {
 		totals, hasTraffic := perNode[n.ID]
-		if !st.statsScope(m, n) || (n.Archived && !hasTraffic) {
-			continue
-		}
 		if !n.Archived && (st.Group == "" || statsGroupKey(m, n) == st.Group) {
 			st.NodeOptions = append(st.NodeOptions, n)
+		}
+		if !st.statsScope(m, n) || (n.Archived && !hasTraffic) {
+			continue
 		}
 		key := statsGroupKey(m, n)
 		row := trafficStatsRow{trafficTotals: totals, ID: n.ID, Name: n.DisplayName(), GroupName: "未分组"}
