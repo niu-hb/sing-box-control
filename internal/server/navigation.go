@@ -139,6 +139,9 @@ func (s *Server) loadPanelPage(view *pageView) error {
 			}
 		}
 		sort.Strings(view.BlockedGroups)
+		if err := s.loadGroupViews(view, m, time.Now().UTC(), true); err != nil {
+			return err
+		}
 		if err := s.loadRejectedBatches(view, m); err != nil {
 			return err
 		}

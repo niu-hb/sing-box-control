@@ -3,9 +3,9 @@
 <nav class="selection-tabs" aria-label="节点范围"><a href="{{.Base}}nodes"{{if not .ShowArchived}} aria-current="true"{{end}}>当前节点</a><a href="?archived=1"{{if .ShowArchived}} aria-current="true"{{end}}>已归档</a></nav>
 <div class="card">
 {{if not .ShowArchived}}<form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>节点别名<input name="name" placeholder="可选，默认用系统主机名" maxlength="120"></label><button class="primary" name="action" value="node-create">注册节点并签发票据</button></form>{{end}}
-<div class="scroll"><table><thead><tr><th>节点</th><th>Agent</th><th>最近上报成功</th><th>Core</th><th>授权</th><th>最近授权生效</th><th>公网拨测</th><th>网卡流量</th></tr></thead><tbody>
-{{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{.AgentState}}</td><td>{{stamp .Heartbeat}}</td><td>{{.CoreState}}</td><td{{if .AuthorizationAlert}} class="danger"{{end}}>{{.AuthorizationState}}</td><td>{{stamp .Authorization.LastAppliedAt}}</td><td>{{.ProbeSummary}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
-{{else}}<tr><td colspan="8" class="empty">{{if $.ShowArchived}}暂无已归档节点。{{else}}还没有注册节点。{{end}}</td></tr>{{end}}</tbody></table></div></div>
+<div class="scroll"><table><thead><tr><th>节点</th><th>Agent</th><th>最近上报成功</th><th>Core</th><th>授权</th><th>最近授权生效</th><th>公网拨测</th><th>服务器组</th><th>网卡流量（近 365 天）</th></tr></thead><tbody>
+{{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{.AgentState}}</td><td>{{stamp .Heartbeat}}</td><td>{{.CoreState}}</td><td{{if .AuthorizationAlert}} class="danger"{{end}}>{{.AuthorizationState}}</td><td>{{stamp .Authorization.LastAppliedAt}}</td><td>{{.ProbeSummary}}</td><td>{{if .GroupName}}<a href="{{$.Base}}groups?selected={{.Group}}">{{.GroupName}}</a>{{else}}—{{end}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
+{{else}}<tr><td colspan="9" class="empty">{{if $.ShowArchived}}暂无已归档节点。{{else}}还没有注册节点。{{end}}</td></tr>{{end}}</tbody></table></div></div>
 {{range .Nodes}}{{if eq .ID $.Selected}}{{$host := .}}
 <div class="record-layout">
 <div class="card record-card"><h2>{{.DisplayName}}</h2>

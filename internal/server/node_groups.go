@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,7 +64,23 @@ func (g NodeGroup) LimitLabel() string {
 	if g.Plan.QuotaBytes == nil {
 		return "不限制"
 	}
-	return g.Plan.QuotaInput() + " " + g.Plan.QuotaUnit()
+	return g.LimitAmount() + " " + g.LimitUnit()
+}
+
+// LimitUnit keeps the unit the limit was most likely entered in, so 1500 M is
+// not shown as a long fraction of a gigabyte.
+func (g NodeGroup) LimitUnit() string {
+	if g.Plan.QuotaBytes != nil && *g.Plan.QuotaBytes%quotaUnitG != 0 && *g.Plan.QuotaBytes%quotaUnitM == 0 {
+		return "M"
+	}
+	return g.Plan.QuotaUnit()
+}
+
+func (g NodeGroup) LimitAmount() string {
+	if g.Plan.QuotaBytes == nil || g.LimitUnit() == g.Plan.QuotaUnit() {
+		return g.Plan.QuotaInput()
+	}
+	return strconv.FormatUint(*g.Plan.QuotaBytes/quotaUnitM, 10)
 }
 
 func (g NodeGroup) StartInput() string {
@@ -100,6 +117,15 @@ func (u groupUsage) Percent() uint64 {
 		return 0
 	}
 	return min(u.Used, u.Limit) * groupPercentScale / u.Limit
+}
+
+// ShortPeriodLabel fits the period into a table cell.
+func (u groupUsage) ShortPeriodLabel() string {
+	const layout = "01-02 15:04"
+	if u.End.IsZero() {
+		return u.Start.UTC().Format(layout) + " 起"
+	}
+	return u.Start.UTC().Format(layout) + " 至 " + u.End.UTC().Format(layout)
 }
 
 func (u groupUsage) PeriodLabel() string {
@@ -417,9 +443,11 @@ type groupView struct {
 	Usage groupUsage
 }
 
-func (s *Server) loadGroupsPage(view *pageView, m Model) error {
-	now := time.Now().UTC()
+func (s *Server) loadGroupViews(view *pageView, m Model, now time.Time, limitedOnly bool) error {
 	for _, g := range m.Groups {
+		if limitedOnly && g.Plan.QuotaBytes == nil {
+			continue
+		}
 		usage, err := s.groupUsage(m, g, now)
 		if err != nil {
 			return err
@@ -427,6 +455,14 @@ func (s *Server) loadGroupsPage(view *pageView, m Model) error {
 		view.Groups = append(view.Groups, groupView{NodeGroup: g, Usage: usage})
 	}
 	slices.SortFunc(view.Groups, func(a, b groupView) int { return strings.Compare(a.Name, b.Name) })
+	return nil
+}
+
+func (s *Server) loadGroupsPage(view *pageView, m Model) error {
+	now := time.Now().UTC()
+	if err := s.loadGroupViews(view, m, now, false); err != nil {
+		return err
+	}
 	if _, found := m.Groups[view.Selected]; !found && len(view.Groups) > 0 {
 		view.Selected = view.Groups[0].ID
 	}

@@ -136,3 +136,8 @@
 @media (max-width: 680px) {
   .help-grid { grid-template-columns: minmax(0, 1fr); }
 }
+#traffic > .card, .overview-groups { margin-top: 1rem; }
+#traffic > .card:first-child { margin-top: 0; }
+@media (max-width: 720px) {
+  #traffic .trend-grid { grid-template-columns: minmax(0, 1fr); }
+}

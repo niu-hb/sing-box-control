@@ -2,7 +2,7 @@
 <section id="overview">
 {{with .CertificateWarning}}<p class="warning" role="status">{{.}}</p>{{end}}
 {{range .BlockedGroups}}<p class="warning" role="status">服务器组 {{.}} 已达到流量上限，组内节点的代理服务已停止。<a href="{{$.Base}}groups">查看服务器组</a></p>{{end}}
-<p class="overview-note subtext">当月流量 · UTC</p>
+<p class="overview-note subtext">当月流量 · UTC · <a href="{{.Base}}traffic">按组和节点查看流量统计</a></p>
 <div class="metrics overview-metrics">
 <article><p>节点数量</p><strong>{{len .Nodes}} <small>在线 {{.Online}}</small></strong><div class="metric-line"></div></article>
 <article><p>网卡接收</p><strong>{{bytes (index .NetTotal 0)}}</strong><div class="metric-line down"></div></article>
@@ -17,6 +17,10 @@
 <div class="card trend-card"><div class="trend-heading"><h2>网卡流量</h2><p class="subtext">近 7 天 · UTC</p></div>{{template "traffic-series" .Week}}</div>
 <div class="card trend-card"><div class="trend-heading"><h2>sing-box 代理流量</h2><p class="subtext">近 7 天 · UTC</p></div>{{template "traffic-series" .ProxyWeek}}</div>
 </div>
+{{if .Groups}}<div class="card overview-groups"><div class="tools"><h2>服务器组用量</h2></div>
+<div class="scroll"><table><thead><tr><th>服务器组</th><th>状态</th><th>已用 / 上限</th><th>本周期（UTC）</th></tr></thead><tbody>
+{{range .Groups}}<tr><th><a href="{{$.Base}}groups?selected={{.ID}}">{{.Name}}</a></th><td{{if .Blocked}} class="danger"{{end}}>{{if .Blocked}}已超限停机{{else}}正常{{end}}</td><td>{{bytes .Usage.Used}} / {{.LimitLabel}} · {{.Usage.Percent}}%</td><td>{{.Usage.ShortPeriodLabel}}</td></tr>{{end}}
+</tbody></table></div></div>{{end}}
 <div class="card" id="pending"><h2>待处理</h2>
 <ul>{{range .Nodes}}{{if .Removing}}<li><a href="{{$.Base}}nodes?selected={{.ID}}">{{.DisplayName}} · 等待移除回执</a></li>{{end}}{{end}}</ul>
 {{template "rejected-batches" .}}

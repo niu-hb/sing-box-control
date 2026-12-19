@@ -41,6 +41,8 @@ func (s *Server) nodeDiagnostics(n Node, now time.Time) nodeView {
 		view.CoreState, view.AuthorizationState = "组流量超限已停", "代理已停"
 	case n.CoreStopped:
 		view.CoreState, view.AuthorizationState = "已关机", "代理已停"
+	case n.GroupBlocked && !n.StopRequested:
+		view.CoreState, view.AuthorizationState = "组流量超限待关机", "等待撤销"
 	case n.stopWanted():
 		view.CoreState, view.AuthorizationState = "关机待确认", "等待撤销"
 	case n.CoreRunning && n.authorizationResyncing():
@@ -152,6 +154,8 @@ func (s *Server) userNodeAccess(n Node, authorized bool, now time.Time) string {
 		return "节点凭证已撤销"
 	case !s.agentOnline(n, now):
 		return "Agent 心跳不可用，授权待确认"
+	case n.GroupBlocked && !n.StopRequested:
+		return "所在服务器组流量超限，代理已停止"
 	case n.CoreStopped || n.stopWanted():
 		return "节点已关机或正在关机"
 	case !n.CoreRunning:
