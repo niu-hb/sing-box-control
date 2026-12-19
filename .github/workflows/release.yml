@@ -14,10 +14,10 @@ jobs:
   package:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.26.x'
           cache: false
@@ -30,7 +30,7 @@ jobs:
           bash -n install.sh
           bash -n scripts/package-sbc-core.sh
           node --check internal/server/web/panel.js
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: SagerNet/sing-box
           ref: b6687472371b340a3eb800beeba34d899c5df659
@@ -72,7 +72,7 @@ jobs:
           cp install.sh dist/
           git archive --format=tar.gz --prefix=sing-box-control/ "$GITHUB_SHA" > dist/sbc-core-build-source.tar.gz
           (cd dist && sha256sum sing-box-control-linux-*.tar.gz sbc-core-build-source.tar.gz install.sh > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-release
           path: dist/
@@ -85,7 +85,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-release
           path: dist
