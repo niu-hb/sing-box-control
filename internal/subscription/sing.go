@@ -36,7 +36,7 @@ func renderSing(nodes []PublishedNode, policy Policy, rulesBase string) ([]byte,
 		"outbounds":    outbounds,
 		"http_clients": []fields{{"tag": ruleSetHTTPClient, "detour": policy.ProxyGroup}},
 		"route":        singRoute(servers, policy, rulesBase),
-		"experimental": fields{"cache_file": fields{"enabled": true, "store_fakeip": true}, "clash_api": fields{"default_mode": "rule"}},
+		"experimental": fields{"cache_file": fields{"enabled": true, "store_fakeip": true}},
 	}, "", "  ")
 }
 

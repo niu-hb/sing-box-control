@@ -39,7 +39,6 @@ type Status struct {
 	LastStatsAt                                     time.Time
 	SampleInterval                                  int
 	Name, Version, SingBox, Stats, Interface, Apply string
-	Clash                                           string `json:",omitempty"` // Accepted from older Agents during upgrades.
 	CoreVersion                                     string
 	CorePorts                                       map[string]uint16
 	Connections                                     int
