@@ -32,6 +32,8 @@ type Node struct {
 	// GroupBlocked stops the Core while its group is over the allowance. It is kept
 	// apart from StopRequested so an administrator's own stop survives recovery.
 	GroupBlocked bool `json:",omitempty"`
+	// OldestBatch is the earliest sampling time the Agent may still resend.
+	OldestBatch time.Time `json:",omitzero"`
 }
 
 func (n Node) stopWanted() bool { return n.StopRequested || n.GroupBlocked }

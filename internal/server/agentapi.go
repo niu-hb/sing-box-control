@@ -108,6 +108,7 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		n.Heartbeat, n.Interval, n.Status = now, req.Interval, req.Status
 		n.Authorization = readAuthorizationStatus(r)
 		n.ReportIP = s.clientAddress(r)
+		n.OldestBatch = oldestBatch(req.Batches, now)
 		if n.DesiredRevision == 0 {
 			m.Revision = max(m.Revision, 1)
 			n.DesiredRevision = m.Revision
@@ -136,6 +137,18 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Error(w, "invalid credential", 401)
+}
+
+// oldestBatch relies on the Agent sending its queue from the oldest batch. These
+// batches stay queued until the Agent receives the acknowledgment.
+func oldestBatch(batches []protocol.Batch, now time.Time) time.Time {
+	oldest := now
+	for _, b := range batches {
+		if b.At.Before(oldest) {
+			oldest = b.At
+		}
+	}
+	return oldest
 }
 
 func readAuthorizationStatus(r *http.Request) protocol.AuthorizationStatus {
@@ -311,6 +324,7 @@ func (s *Server) desiredForReport(m Model, nodeID string) (*protocol.Desired, er
 }
 
 func trafficBatchSQL(m Model, nodeID string, b protocol.Batch, now time.Time) string {
+	marker := core.Quote(reportMarker(b.At))
 	if b.At.After(now) {
 		b.At = now
 	}
@@ -327,9 +341,9 @@ func trafficBatchSQL(m Model, nodeID string, b protocol.Batch, now time.Time) st
 	b.Traffic = allowed
 	key := nodeID + "/" + b.ID
 	rowKey := b.At.UTC().Format(stampKey) + "/" + key
-	// Keep the batch ID after raw traffic expires: an Agent can retry indefinitely.
+	// The marker outlives raw traffic until the Agent drops the batch from its queue.
 	onlyNew := strings.Replace(core.Put("traffic", rowKey, trafficRecord{nodeID, b}), "INSERT OR REPLACE INTO records VALUES (", "INSERT OR IGNORE INTO records SELECT ", 1)
-	return "INSERT OR IGNORE INTO records VALUES('report'," + core.Quote(key) + ",'true');\n" +
+	return "INSERT OR IGNORE INTO records VALUES('report'," + core.Quote(key) + "," + marker + ");\n" +
 		strings.TrimSuffix(onlyNew, ");\n") + " WHERE changes()=1;\n" + trafficSQL(rowKey, nodeID, b.At.UTC())
 }
 
