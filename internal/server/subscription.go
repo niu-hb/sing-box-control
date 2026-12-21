@@ -72,6 +72,7 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := model(s.db)
 	if err != nil {
+		log.Printf("load state: %v", err)
 		http.Error(w, "store unavailable", 503)
 		return
 	}

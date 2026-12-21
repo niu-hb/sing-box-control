@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,8 @@ import (
 const (
 	TrafficHistoryDays = 365
 	TrafficHourLayout  = "2006-01-02T15"
+
+	maxSQLiteErrorBytes = 200
 )
 
 // Store runs SQLite with statement batches on stdin. Data and paths never enter a shell.
@@ -109,9 +112,17 @@ func (s Store) runAs(account, sql string, options ...string) ([]byte, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("sqlite operation failed: %w", err)
+		return nil, fmt.Errorf("sqlite operation failed: %w: %s", err, sqliteFailure(stderr.String()))
 	}
 	return out, nil
+}
+
+// sqliteFailure keeps only the first line. The following lines can quote the
+// failing statement, which may carry credentials.
+func sqliteFailure(stderr string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(stderr), "\n")
+	line = strings.TrimSpace(line)
+	return cmp.Or(line[:min(len(line), maxSQLiteErrorBytes)], "no error output")
 }
 
 func (s Store) Write(sql string) error {

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/netip"
 	"regexp"
@@ -39,6 +40,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	m, err := model(s.db)
 	if err != nil {
+		log.Printf("load state: %v", err)
 		http.Error(w, "store unavailable", 503)
 		return
 	}
@@ -57,6 +59,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		m.Nodes[id] = n
 		m.log("节点完成注册 " + n.Name)
 		if err = s.db.Write(modelSQL(m)); err != nil {
+			log.Printf("agent enrollment: %v", err)
 			http.Error(w, "store unavailable", 503)
 			return
 		}
@@ -86,6 +89,7 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	m, err := model(s.db)
 	if err != nil {
+		log.Printf("load state: %v", err)
 		http.Error(w, "store unavailable", 503)
 		return
 	}
@@ -130,6 +134,7 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		m.Nodes[id] = n
 		resp, err := s.commitReport(m, n, req)
 		if err != nil {
+			log.Printf("agent sync %s: %v", id, err)
 			http.Error(w, "sync unavailable", 503)
 			return
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -112,6 +113,7 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, se session, page p
 		Navigation: panelNavigation, Notice: result.Notice, Revealed: result.Revealed, QuotaPause: result.QuotaPause,
 	}
 	if err := s.loadPanelPage(&view); err != nil {
+		log.Printf("load panel page %s: %v", page.Path, err)
 		http.Error(w, "页面数据暂不可用", http.StatusServiceUnavailable)
 		return
 	}

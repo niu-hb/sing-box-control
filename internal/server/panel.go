@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -154,6 +155,7 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 	defer s.mu.Unlock()
 	m, err := model(s.db)
 	if err != nil {
+		log.Printf("panel action %q: %v", act, err)
 		return "", "", errors.New("数据暂不可用")
 	}
 	previousRevision := m.Revision
@@ -168,6 +170,7 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 		now := time.Now().UTC()
 		if act == "user-traffic-plan" {
 			if err := s.refreshQuotaPeriods(m, now); err != nil {
+				log.Printf("panel action %q: %v", act, err)
 				return "", "", errors.New("暂时无法读取当前配额周期")
 			}
 		}
@@ -199,19 +202,23 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 		extra += policySQL(m)
 	}
 	if err = s.db.Write(modelSQL(m) + extra); err != nil {
+		log.Printf("panel action %q: %v", act, err)
 		return "", "", errors.New("保存失败")
 	}
 	if act == "user-save" || act == "user-traffic-plan" || act == "user-restore" {
 		now := time.Now().UTC()
 		if err := s.refreshQuotaPeriods(m, now); err != nil {
+			log.Printf("panel action %q: %v", act, err)
 			return "", "", errors.New("已保存，流量周期将在后台重试更新")
 		}
 		if err := s.reconcileQuotaBlocks(&m, now); err != nil {
+			log.Printf("panel action %q: %v", act, err)
 			return "", "", errors.New("已保存，流量限制将在后台重试更新")
 		}
 	}
 	if strings.HasPrefix(act, "group-") {
 		if err := s.reconcileGroups(&m, time.Now().UTC()); err != nil {
+			log.Printf("panel action %q: %v", act, err)
 			return "", "", errors.New("已保存，服务器组流量限制将在后台重试更新")
 		}
 	}

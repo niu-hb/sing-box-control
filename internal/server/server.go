@@ -295,6 +295,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var a Administrator
 	ok, err := s.db.Get("settings", "admin", &a)
 	if err != nil || !ok {
+		if err != nil {
+			log.Printf("login: %v", err)
+		}
 		http.Error(w, "服务暂不可用", 503)
 		return
 	}
