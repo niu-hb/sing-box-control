@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
+
 	"sing-box-control/internal/core"
 )
 
@@ -37,7 +39,7 @@ func (s *Server) sealCredential(value string) (string, error) {
 	return base64.RawStdEncoding.EncodeToString(g.Seal(nil, nil, []byte(value), nil)), nil
 }
 
-var proxyProtocols = []string{"vless", "hysteria2", "anytls"}
+var proxyProtocols = []string{"vless", "hysteria2"}
 
 func (s *Server) newCredentials(vless string) (map[string]string, error) {
 	if vless == "" {
@@ -59,7 +61,7 @@ func (s *Server) newCredentials(vless string) (map[string]string, error) {
 }
 
 func (s *Server) protocolCredential(u User, protocol string) (string, error) {
-	if u.Credentials[protocol] == "" {
+	if !slices.Contains(proxyProtocols, protocol) || u.Credentials[protocol] == "" {
 		return "", errors.New("用户尚未配置该协议的接入凭据")
 	}
 	enc, err := decode(u.Credentials[protocol])

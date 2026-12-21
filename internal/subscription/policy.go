@@ -209,7 +209,7 @@ func Address(input string) (string, bool) {
 }
 
 func clientDisplayNames(nodes []PublishedNode) []string {
-	protocols := map[string]string{"vless": "VLESS", "hysteria2": "Hysteria2", "anytls": "AnyTLS"}
+	protocols := map[string]string{"vless": "VLESS", "hysteria2": "Hysteria2"}
 	names := make([]string, len(nodes))
 	seen := map[string]int{}
 	for i, n := range nodes {

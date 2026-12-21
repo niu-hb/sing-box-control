@@ -171,7 +171,7 @@ func validReport(r protocol.Report) bool {
 		}
 	}
 	for tag, kind := range r.AppliedInbounds {
-		if !inboundTag.MatchString(tag) || (kind != "vless" && kind != "hysteria2" && kind != "anytls") {
+		if !inboundTag.MatchString(tag) || (kind != "vless" && kind != "hysteria2") {
 			return false
 		}
 	}

@@ -55,7 +55,7 @@
 <label>已有订阅地址<input name="subscription" required maxlength="2048"></label><button name="action" value="user-import-subscription">保存现有链接以供复制</button></form>{{end}}
 <div class="endpoint-list">
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
-<select name="protocol" aria-label="接入凭据协议"><option value="vless">VLESS UUID</option><option value="hysteria2">Hysteria2 密码</option><option value="anytls">AnyTLS 密码</option></select><button name="action" value="user-credential">显示凭据</button></form>
+<select name="protocol" aria-label="接入凭据协议"><option value="vless">VLESS UUID</option><option value="hysteria2">Hysteria2 密码</option></select><button name="action" value="user-credential">显示凭据</button></form>
 {{range .EndpointStates}}<p>{{.Label}} · {{.State}}</p>{{else}}<p class="subtext">分配的节点暂无订阅入口。</p>{{end}}
 </div>{{end}}</div>
 {{if not .Archived}}<div class="card record-card">

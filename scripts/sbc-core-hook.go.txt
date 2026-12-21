@@ -26,9 +26,9 @@ func prepareSBC(ctx context.Context, options option.Options) (context.Context, *
 		}
 		tags[in.Tag] = true
 		switch in.Type {
-		case "vless", "hysteria2", "anytls":
+		case "vless", "hysteria2":
 		default:
-			return ctx, nil, errors.New("sbc-core only accepts VLESS, Hysteria2 and AnyTLS inbounds")
+			return ctx, nil, errors.New("sbc-core only accepts VLESS and Hysteria2 inbounds")
 		}
 	}
 	ctx, runtime := sbccore.New(ctx, C.Version)

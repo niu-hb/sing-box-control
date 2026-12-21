@@ -64,30 +64,6 @@ def fix_vless(root):
     ])
 
 
-def fix_anytls(root):
-    patch(root, 'vendor/github.com/anytls/sing-anytls/service.go', [
-        ('type Service struct {', '''type Service struct {
-\tAuthorize func(context.Context, [32]byte, net.Conn) (context.Context, string, func(), bool)''', 1),
-        ('if user, ok := s.users[passwordSha256]; ok {', '''user, ok := s.users[passwordSha256]
-\tif s.Authorize != nil {
-\t\tvar release func()
-\t\tctx, user, release, ok = s.Authorize(ctx, passwordSha256, conn)
-\t\tif ok { defer release() }
-\t}
-\tif ok {''', 1),
-    ])
-    patch(root, 'protocol/anytls/inbound.go', [
-        ('"context"', f'"context"\n\t"{UPSTREAM}/internal/sbccore"', 1),
-        ('\tinbound.service = service', '''\tif runtime := sbccore.FromContext(ctx); runtime != nil {
-\t\truntime.Register(tag, C.TypeAnyTLS, options.ListenPort)
-\t\tservice.Authorize = func(ctx context.Context, key [32]byte, conn net.Conn) (context.Context, string, func(), bool) {
-\t\t\treturn runtime.Authenticate(ctx, C.TypeAnyTLS, string(key[:]), func() { _ = conn.Close() })
-\t\t}
-\t}
-\tinbound.service = service''', 1),
-    ])
-
-
 def fix_hysteria(root):
     patch(root, 'vendor/github.com/sagernet/sing-quic/hysteria2/service.go', [
         ('"sync"', '"sync"\n\t"sync/atomic"', 1),
@@ -155,8 +131,12 @@ def main(root):
 \treturn instance, cancel, nil''', 1),
         ('"context"', '"context"\n\t"errors"', 1),
     ])
+    patch(root, 'include/registry.go', [
+        (f'\t"{UPSTREAM}/protocol/anytls"\n', '', 1),
+        ('\tanytls.RegisterInbound(registry)\n', '', 1),
+        ('\tanytls.RegisterOutbound(registry)\n', '', 1),
+    ])
     fix_vless(root)
-    fix_anytls(root)
     fix_hysteria(root)
 
 

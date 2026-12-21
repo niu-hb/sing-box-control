@@ -41,7 +41,7 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 
 以上地址为文档示例。面板创建节点后签发一次性票据，安装节点时通过标准输入提供。使用受系统信任的公开 CA 时，可省略 `--ca-file`。使用外部反向代理终止 TLS 时，Control 可在回环地址监听 HTTP，公开地址仍填 HTTPS，并在配置中将该代理地址加入 `trusted_proxies`。代理应覆盖 `X-Forwarded-Proto`，并将客户端地址写入 `X-Forwarded-For`，Control 据此按真实客户端限流并显示节点来源 IP。例如 nginx 使用 `proxy_set_header X-Forwarded-For $remote_addr;`。未写入时所有客户端共用代理地址的限流额度。
 
-`--core-config` 提供本机维护的 sing-box JSON。可启用 VLESS、Hysteria2 和 AnyTLS，一个节点可配置多个入站。为每个入站设置稳定 `tag`，使面板发布入口与运行入站对应。证书、私钥和其他文件使用绝对路径，由 `sbc-core` 账户授权读取。用户凭据统一从 Control 下发。VLESS 可用本机 `users` 的首项指定入站统一的 `flow`，这些本机用户本身不会被授权。REALITY 入站在没有本机 `users` 时使用 `xtls-rprx-vision`。节点安装结束后，Agent 在成功同步并取得授权时启动 Core。
+`--core-config` 提供本机维护的 sing-box JSON。可启用 VLESS 和 Hysteria2，一个节点可配置多个入站。为每个入站设置稳定 `tag`，使面板发布入口与运行入站对应。证书、私钥和其他文件使用绝对路径，由 `sbc-core` 账户授权读取。用户凭据统一从 Control 下发。VLESS 可用本机 `users` 的首项指定入站统一的 `flow`，这些本机用户本身不会被授权。REALITY 入站在没有本机 `users` 时使用 `xtls-rprx-vision`。节点安装结束后，Agent 在成功同步并取得授权时启动 Core。
 
 在 Control 的 `server.json` 中可将 `subscription_endpoints_file` 指向仅运维人员和 `sbc-control` 可读的 JSON 文件。以面板显示的节点 ID 为键，填写该节点的订阅入口列表。重启 Control 后应用。指定节点的列表会替换其原有入口，空列表清除该节点的入口，未列出的节点沿用现有发布配置。
 
@@ -49,8 +49,8 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 {
   "面板上的节点 ID": [
     {
-      "Tag": "anytls",
-      "Protocol": "anytls",
+      "Tag": "hysteria2",
+      "Protocol": "hysteria2",
       "Server": "node.example",
       "Port": 443,
       "TLS": {"ServerName": "node.example"},

@@ -45,10 +45,10 @@ func nodeLink(name string, node Endpoint) (string, error) {
 			query.Set("pbk", node.TLS.Reality.PublicKey)
 			query.Set("sid", node.TLS.Reality.ShortID)
 		}
-	case "hysteria2", "anytls":
+	case "hysteria2":
 		link.Path = "/"
 		query.Set("insecure", "0")
-		if node.Obfs != nil && node.Protocol == "hysteria2" {
+		if node.Obfs != nil {
 			query.Set("obfs", node.Obfs.Type)
 			query.Set("obfs-password", node.Obfs.Password)
 		}

@@ -34,6 +34,13 @@ func Format(r *http.Request) string {
 }
 
 func Render(format string, nodes []PublishedNode, policy Policy, base string) ([]byte, string, error) {
+	for _, node := range nodes {
+		switch node.Endpoint.Protocol {
+		case "vless", "hysteria2":
+		default:
+			return nil, "", errors.New("unsupported subscription protocol")
+		}
+	}
 	switch format {
 	case "singbox":
 		body, err := renderSing(nodes, policy, base)

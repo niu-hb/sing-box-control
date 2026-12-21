@@ -125,7 +125,7 @@ func validateEndpoint(e *subscription.Endpoint) error {
 		return errors.New("Hysteria2 混淆参数无效")
 	}
 	switch e.Protocol {
-	case "vless", "hysteria2", "anytls":
+	case "vless", "hysteria2":
 		return nil
 	default:
 		return errors.New("不支持的协议")

@@ -3,7 +3,6 @@ package sbccore
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"maps"
 	"slices"
@@ -84,9 +83,6 @@ func credentialKey(kind, value string) (string, bool) {
 	case "vless":
 		b, err := hex.DecodeString(strings.ReplaceAll(value, "-", ""))
 		return string(b), len(b) == 16 && err == nil
-	case "anytls":
-		sum := sha256.Sum256([]byte(value))
-		return string(sum[:]), len(value) >= 16 && len(value) <= 256
 	case "hysteria2":
 		return value, len(value) >= 16 && len(value) <= 256
 	default:
