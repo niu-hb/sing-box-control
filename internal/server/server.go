@@ -47,6 +47,15 @@ func formatBytes(n uint64) string {
 }
 
 const (
+	clientAttemptInterval = 200 * time.Millisecond
+	sharedAttemptInterval = 20 * time.Millisecond
+	// Every login derives a password key, so keep it slower than other requests.
+	loginAttempt        = "login"
+	loginClientInterval = time.Second
+	loginSharedInterval = 100 * time.Millisecond
+)
+
+const (
 	reportRetentionDays = 7
 	legacyReportBatch   = 100000
 )
@@ -242,8 +251,12 @@ func (s *Server) allowAttempt(r *http.Request, kind string) bool {
 	if len(s.attempts) >= 10000 || now.Before(s.attempts[key]) || now.Before(s.attempts[kind]) {
 		return false
 	}
-	s.attempts[key] = now.Add(time.Second)
-	s.attempts[kind] = now.Add(100 * time.Millisecond)
+	client, shared := clientAttemptInterval, sharedAttemptInterval
+	if kind == loginAttempt {
+		client, shared = loginClientInterval, loginSharedInterval
+	}
+	s.attempts[key] = now.Add(client)
+	s.attempts[kind] = now.Add(shared)
 	return true
 }
 
@@ -266,7 +279,7 @@ func (s *Server) authenticated(r *http.Request) (Administrator, session, bool) {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	if !s.allowAttempt(r, "login") {
+	if !s.allowAttempt(r, loginAttempt) {
 		http.Error(w, "请求过于频繁", 429)
 		return
 	}
