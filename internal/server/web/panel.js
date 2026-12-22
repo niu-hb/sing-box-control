@@ -75,7 +75,7 @@ document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {
   const nextEnd = (value, rolling) => {
     const date = new Date(value + "Z");
     if (!Number.isFinite(date.valueOf())) return "";
-    const now = new Date(initialStart + "Z");
+    const now = new Date();
     let months = 1;
     if (rolling && date < now) {
       months = (now.getUTCFullYear() - date.getUTCFullYear()) * 12
