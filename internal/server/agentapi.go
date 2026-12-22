@@ -57,7 +57,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 			n.PendingHash = core.Digest(token)
 		}
 		m.Nodes[id] = n
-		m.log("节点完成注册 " + n.Name)
+		m.log("节点完成注册 " + n.DisplayName())
 		if err = s.db.Write(modelSQL(m)); err != nil {
 			log.Printf("agent enrollment: %v", err)
 			http.Error(w, "store unavailable", 503)
@@ -107,7 +107,7 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		if same(n.PendingHash, hash) {
 			n.TokenHash = n.PendingHash
 			n.PendingHash = ""
-			m.log("节点凭证完成轮换 " + n.Name)
+			m.log("节点凭证完成轮换 " + n.DisplayName())
 		}
 		n.Heartbeat, n.Interval, n.Status = now, req.Interval, req.Status
 		n.Authorization = readAuthorizationStatus(r)

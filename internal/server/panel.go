@@ -256,7 +256,7 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 			m.Revision++
 			n.DesiredRevision = m.Revision
 		}
-		m.log("签发节点注册票据 " + n.Name)
+		m.log("签发节点注册票据 " + n.DisplayName())
 	case "node-restore":
 		// Removal requested the stop, so a restored node has to run again.
 		n.Archived, n.StopRequested = false, false
@@ -281,7 +281,7 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 			return "", errors.New("请填写有效的节点名称")
 		}
 		n.Name, n.Drained = name, form.Get("drained") == "on"
-		m.log("更新节点 " + name)
+		m.log("更新节点 " + n.DisplayName())
 	}
 	m.Nodes[id] = n
 	if act == "node-create" {
