@@ -3,7 +3,7 @@
 <nav class="selection-tabs" aria-label="节点范围"><a href="{{.Base}}nodes"{{if not .ShowArchived}} aria-current="true"{{end}}>当前节点</a><a href="?archived=1"{{if .ShowArchived}} aria-current="true"{{end}}>已归档</a></nav>
 <div class="card">
 {{if not .ShowArchived}}<form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>节点别名<input name="name" placeholder="可选，默认用系统主机名" maxlength="120"></label><button class="primary" name="action" value="node-create">注册节点并签发票据</button></form>{{end}}
-<div class="scroll"><table><thead><tr><th>节点</th><th>Agent</th><th>最近上报成功</th><th>Core</th><th>授权</th><th>最近授权生效</th><th>公网拨测</th><th>服务器组</th><th>网卡流量（近 365 天）</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>节点</th><th>Agent</th><th>最近上报成功（UTC）</th><th>Core</th><th>授权</th><th>最近授权生效（UTC）</th><th>公网拨测</th><th>服务器组</th><th>网卡流量（近 365 天）</th></tr></thead><tbody>
 {{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{.AgentState}}</td><td>{{stamp .Heartbeat}}</td><td>{{.CoreState}}</td><td{{if .AuthorizationAlert}} class="danger"{{end}}>{{.AuthorizationState}}</td><td>{{stamp .Authorization.LastAppliedAt}}</td><td>{{.ProbeSummary}}</td><td>{{if .GroupName}}<a href="{{$.Base}}groups?selected={{.Group}}">{{.GroupName}}</a>{{else}}—{{end}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
 {{else}}<tr><td colspan="9" class="empty">{{if $.ShowArchived}}暂无已归档节点。{{else}}还没有注册节点。{{end}}</td></tr>{{end}}</tbody></table></div></div>
 {{range .Nodes}}{{if eq .ID $.Selected}}{{$host := .}}
@@ -19,7 +19,7 @@
 </div>
 {{if .GroupName}}<p class="subtext">服务器组 <a href="{{$.Base}}groups?selected={{.Group}}">{{.GroupName}}</a></p>{{end}}
 {{if .GroupBlocked}}<p class="warning" role="status">所在服务器组已达到流量上限，代理服务已停止。新周期开始或调高上限后自动恢复。</p>{{end}}
-<p class="subtext">网卡采集 {{stamp .Status.SampledAt}} · 用户统计 {{.Status.Stats}} · 最后成功采样 {{stamp .Status.LastStatsAt}}{{if and .Status.Apply (ne .Status.Apply "已生效")}} · {{.Status.Apply}}{{end}}</p>
+<p class="subtext">时间按 UTC 显示 · 网卡采集 {{stamp .Status.SampledAt}} · 用户统计 {{.Status.Stats}} · 最后成功采样 {{stamp .Status.LastStatsAt}}{{if and .Status.Apply (ne .Status.Apply "已生效")}} · {{.Status.Apply}}{{end}}</p>
 {{if not .Heartbeat.IsZero}}<p class="subtext">上次上报确认后待传 {{if and (not .Status.PendingExact) .Status.Pending}}至少 {{end}}{{.Status.Pending}} 批{{if .BacklogAge}} · 最老已积压 {{.BacklogAge}}{{end}}</p>{{end}}
 {{if .Archived}}
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
@@ -36,7 +36,7 @@
 {{if or .Status.Version .Status.CoreVersion}}<p class="subtext">{{if .Status.Version}}Agent {{.Status.Version}}{{end}}{{if and .Status.Version .Status.CoreVersion}} · {{end}}{{if .Status.CoreVersion}}Core {{.Status.CoreVersion}}{{end}}</p>{{end}}
 {{if .AppliedInbounds}}<p class="subtext">Core 当前入站{{range $tag, $kind := .AppliedInbounds}} · {{$tag}} ({{$kind}}{{with index $host.Status.CorePorts $tag}}, 端口 {{.}}{{end}}){{end}}</p>{{end}}
 <div class="scroll"><table><thead><tr><th>入站标签</th><th>协议</th><th>公开地址</th><th>端口</th><th>TLS 名称</th><th>订阅发布</th><th>公网拨测</th></tr></thead><tbody>
-{{range .PublicEndpoints}}<tr><th>{{.Tag}}</th><td>{{.Protocol}}</td><td>{{.Server}}</td><td>{{.Port}}</td><td>{{with .TLS.ServerName}}{{.}}{{else}}—{{end}}</td><td>{{if .Published}}已发布{{else}}未发布{{end}}</td><td>{{.ProbeLabel}}{{if not .ProbeAt.IsZero}}<small class="user-stats-note">{{stamp .ProbeAt}}</small>{{end}}</td></tr>
+{{range .PublicEndpoints}}<tr><th>{{.Tag}}</th><td>{{.Protocol}}</td><td>{{.Server}}</td><td>{{.Port}}</td><td>{{with .TLS.ServerName}}{{.}}{{else}}—{{end}}</td><td>{{if .Published}}已发布{{else}}未发布{{end}}</td><td>{{.ProbeLabel}}{{if not .ProbeAt.IsZero}}<small class="user-stats-note">{{stamp .ProbeAt}} UTC</small>{{end}}</td></tr>
 {{else}}<tr><td colspan="7" class="empty">暂无协议入口。</td></tr>{{end}}
 </tbody></table></div>
 </div></div>

@@ -29,7 +29,7 @@ var pages = template.Must(template.New("panel").Funcs(template.FuncMap{
 		if t.IsZero() {
 			return "—"
 		}
-		return t.Local().Format("01-02 15:04:05")
+		return t.UTC().Format("01-02 15:04:05")
 	},
 	"bytes": formatBytes,
 	"versions": func(versions []historyVersion, comparison *versionComparison) versionOptions {
