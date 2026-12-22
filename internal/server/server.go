@@ -275,6 +275,9 @@ func (s *Server) authenticated(r *http.Request) (Administrator, session, bool) {
 		return a, se, false
 	}
 	exists, err := s.db.Get("settings", "admin", &a)
+	if err != nil {
+		log.Printf("authenticate session: %v", err)
+	}
 	return a, se, err == nil && exists && same(se.AdminHash, core.Digest(a.Hash))
 }
 

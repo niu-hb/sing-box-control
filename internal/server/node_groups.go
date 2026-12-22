@@ -468,7 +468,7 @@ func (s *Server) calibrateGroup(m Model, g *NodeGroup, form url.Values, now time
 	}
 	usage, err := s.groupUsage(m, *g, now)
 	if err != nil {
-		return errors.New("暂时无法读取服务器组用量")
+		return err
 	}
 	const maxAdjust = uint64(1 << 62)
 	if reported > maxAdjust || usage.Measured > maxAdjust {

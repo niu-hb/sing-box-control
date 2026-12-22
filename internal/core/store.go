@@ -21,6 +21,9 @@ const (
 	maxSQLiteErrorBytes = 200
 )
 
+// ErrStore marks database failures, whose details belong in the log only.
+var ErrStore = errors.New("sqlite operation failed")
+
 // Store runs SQLite with statement batches on stdin. Data and paths never enter a shell.
 type Store struct {
 	Path            string
@@ -110,9 +113,9 @@ func (s Store) runAs(account, sql string, options ...string) ([]byte, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, fmt.Errorf("%w: %w", ErrStore, ctx.Err())
 		}
-		return nil, fmt.Errorf("sqlite operation failed: %w: %s", err, sqliteFailure(stderr.String()))
+		return nil, fmt.Errorf("%w: %w: %s", ErrStore, err, sqliteFailure(stderr.String()))
 	}
 	return out, nil
 }

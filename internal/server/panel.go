@@ -131,6 +131,10 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 	result := panelFeedback{Notice: notice, Revealed: secret}
 	if err != nil {
 		result.Notice = err.Error()
+		if errors.Is(err, core.ErrStore) {
+			log.Printf("panel action %q: %v", act, err)
+			result.Notice = "数据暂不可用，操作未完成"
+		}
 		errors.As(err, &result.QuotaPause)
 		if act == "rules-draft" {
 			draft := r.PostForm.Get("rules")

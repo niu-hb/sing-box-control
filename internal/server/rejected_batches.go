@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"time"
@@ -33,6 +34,7 @@ func (s *Server) downloadRejectedBatch(w http.ResponseWriter, r *http.Request) {
 	var item rejectedBatch
 	found, err := s.db.Get("rejected_report", r.URL.Query().Get("id"), &item)
 	if err != nil {
+		log.Printf("load rejected batch: %v", err)
 		http.Error(w, "档案暂不可用", http.StatusServiceUnavailable)
 		return
 	}
@@ -102,7 +104,10 @@ func (s *Server) resolveBatch(m Model, form url.Values, action, operator string)
 		return err
 	}
 	if action == "batch-retry" {
-		return s.reconcileQuotaBlocks(&m, now)
+		if err := s.reconcileQuotaBlocks(&m, now); err != nil {
+			log.Printf("panel action %q: %v", action, err)
+			return errors.New("已入账，流量限制将在后台重试更新")
+		}
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"time"
 
@@ -63,6 +64,7 @@ func (s *Server) probeTargets(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := model(s.db)
 	if err != nil {
+		log.Printf("load state: %v", err)
 		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -106,6 +108,7 @@ func (s *Server) saveProbeResults(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	m, err := model(s.db)
 	if err != nil {
+		log.Printf("load state: %v", err)
 		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -128,6 +131,7 @@ func (s *Server) saveProbeResults(w http.ResponseWriter, r *http.Request) {
 		snapshot.Results[result.ID] = result
 	}
 	if err := s.db.Write(core.Put("settings", probeSnapshotKey, snapshot)); err != nil {
+		log.Printf("save probe results: %v", err)
 		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
