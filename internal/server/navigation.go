@@ -110,7 +110,8 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, se session, page p
 		Selected: r.URL.Query().Get("selected"),
 		Period:   r.URL.Query().Get("period"), ShowArchived: r.URL.Query().Get("archived") == "1",
 		Month: r.URL.Query().Get("month"), GroupFilter: r.URL.Query().Get("group"), NodeFilter: r.URL.Query().Get("node"),
-		Navigation: panelNavigation, Notice: result.Notice, Revealed: result.Revealed, QuotaPause: result.QuotaPause,
+		CompareRevision: r.URL.Query().Get("compare"),
+		Navigation:      panelNavigation, Notice: result.Notice, Revealed: result.Revealed, QuotaPause: result.QuotaPause,
 	}
 	if err := s.loadPanelPage(&view); err != nil {
 		log.Printf("load panel page %s: %v", page.Path, err)
@@ -165,9 +166,17 @@ func (s *Server) loadPanelPage(view *pageView) error {
 		if json.Indent(&formatted, []byte(view.Draft), "", "  ") == nil {
 			view.Draft = formatted.String()
 		}
-		view.RuleHistory, err = s.recentRevisions("rules")
-		if err == nil {
-			view.RulePreview, _ = s.previewPolicy(m, []byte(view.Draft))
+		if view.RuleHistory, err = s.recentVersions(ruleHistoryBucket); err != nil {
+			return err
+		}
+		for _, version := range view.RuleHistory {
+			if version.Revision == m.Rules.Revision {
+				view.PublishedVersion = version.Title()
+			}
+		}
+		view.RulePreview, _ = s.previewPolicy(m, []byte(view.Draft))
+		if view.CompareRevision != "" {
+			view.Comparison, err = s.compareRules(m, view.CompareRevision)
 		}
 	case "audit":
 		view.Audit = m.Audit
@@ -279,23 +288,14 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 				}
 			}
 		}
-		view.UserHistory, err = s.recentRevisions("user-policy")
+		if view.UserHistory, err = s.recentVersions(userHistoryBucket); err != nil {
+			return err
+		}
+		if view.CompareRevision != "" && !view.ShowArchived {
+			view.Comparison, err = s.compareUsers(m, view.CompareRevision)
+		}
 	}
 	return err
-}
-
-func (s *Server) recentRevisions(bucket string) ([]uint64, error) {
-	var rows []struct{ Revision uint64 }
-	query := fmt.Sprintf("SELECT CAST(key AS INTEGER) revision FROM records WHERE bucket=%s ORDER BY key DESC LIMIT 20;", core.Quote(bucket))
-	if err := s.db.Query(query, &rows); err != nil {
-		return nil, err
-	}
-
-	revisions := make([]uint64, 0, len(rows))
-	for _, row := range rows {
-		revisions = append(revisions, row.Revision)
-	}
-	return revisions, nil
 }
 
 func panelActionDestination(action string) string {

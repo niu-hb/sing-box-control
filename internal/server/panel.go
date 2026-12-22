@@ -3,12 +3,9 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"net/url"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -53,7 +50,7 @@ type pageView struct {
 	RulePreview                                           []policyOutput
 	Page                                                  panelPage
 	Navigation                                            []panelPage
-	UserHistory                                           []uint64
+	UserHistory                                           []historyVersion
 	Week, ProxyWeek                                       []trafficDay
 	NetTotal, ProxyTotal                                  [2]uint64
 	UserCount                                             int
@@ -62,7 +59,7 @@ type pageView struct {
 	QuotaDefaultStart, QuotaDefaultEnd, DefaultQuotaLabel string
 	DefaultQuotaBytes                                     uint64
 	NewUserPlan                                           trafficPlan
-	RuleHistory                                           []uint64
+	RuleHistory                                           []historyVersion
 	PendingNodes                                          int
 	CertificateWarning                                    string
 	Groups                                                []groupView
@@ -80,6 +77,9 @@ type pageView struct {
 	DraftRejected                                         bool
 	Audit                                                 []string
 	Logins                                                []loginRecord
+	CompareRevision                                       string
+	Comparison                                            *versionComparison
+	PublishedVersion                                      string
 }
 
 func (s *Server) totals() (map[string][2]uint64, map[string][2]uint64, error) {
@@ -163,7 +163,7 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 		log.Printf("panel action %q: %v", act, err)
 		return "", "", errors.New("数据暂不可用")
 	}
-	previousRevision := m.Revision
+	previousPolicies, previousRules := userPolicies(m), m.Rules.Revision
 	var secret, extra string
 	id := form.Get("id")
 	switch act {
@@ -203,8 +203,8 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 	if err != nil {
 		return "", "", err
 	}
-	if previousRevision != m.Revision {
-		extra += policySQL(m)
+	if !samePolicies(previousPolicies, userPolicies(m)) {
+		extra += policySQL(m, time.Now())
 	}
 	if err = s.db.Write(modelSQL(m) + extra); err != nil {
 		log.Printf("panel action %q: %v", act, err)
@@ -226,6 +226,9 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 			log.Printf("panel action %q: %v", act, err)
 			return "", "", errors.New("已保存，服务器组流量限制将在后台重试更新")
 		}
+	}
+	if strings.HasPrefix(act, "rules-") && act != "rules-draft" && act != "rules-profile-title" && m.Rules.Revision == previousRules {
+		return "内容与当前发布的规则一致，未产生新版本", secret, nil
 	}
 	return "操作已保存", secret, nil
 }
@@ -295,53 +298,8 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 	return secret, nil
 }
 
-type userPolicy struct {
-	Enabled bool
-	Nodes   []string
-}
-
-func policySQL(m Model) string {
-	users := map[string]userPolicy{}
-	for id, u := range m.Users {
-		users[id] = userPolicy{u.Enabled, u.Nodes}
-	}
-	return core.Put("user-policy", fmt.Sprintf("%020d", m.Revision), users)
-}
-
-func (s *Server) revertUsers(m *Model, value string) error {
-	revision, err := strconv.ParseUint(value, 10, 64)
-	if err != nil {
-		return errors.New("无效用户配置版本")
-	}
-	var historical map[string]userPolicy
-	ok, err := s.db.Get("user-policy", fmt.Sprintf("%020d", revision), &historical)
-	if err != nil || !ok {
-		return errors.New("历史用户配置不存在")
-	}
-	m.Revision++
-	for id, u := range m.Users {
-		if u.Archived {
-			continue
-		}
-		policy := historical[id]
-		if u.Enabled == policy.Enabled && slices.Equal(u.Nodes, policy.Nodes) {
-			continue
-		}
-		for _, id := range append(append([]string(nil), u.Nodes...), policy.Nodes...) {
-			n, ok := m.Nodes[id]
-			if ok {
-				n.DesiredRevision = m.Revision
-				m.Nodes[id] = n
-			}
-		}
-		u.Enabled, u.Nodes = policy.Enabled, policy.Nodes
-		rememberStatsHosts(&u)
-		m.Users[id] = u
-	}
-	m.log("恢复用户分配版本 " + value)
-	return nil
-}
 func (s *Server) updateRules(m *Model, form url.Values, act string) (string, error) {
+	var published json.RawMessage
 	switch act {
 	case "rules-draft":
 		raw := []byte(form.Get("rules"))
@@ -359,31 +317,36 @@ func (s *Server) updateRules(m *Model, form url.Values, act string) (string, err
 		if err := s.validatePolicy(*m, m.Rules.Draft); err != nil {
 			return "", err
 		}
-		m.Rules.Published = append(json.RawMessage(nil), m.Rules.Draft...)
+		published = append(json.RawMessage(nil), m.Rules.Draft...)
 	case "rules-default":
-		m.Rules.Published = subscription.Default()
+		published = subscription.Default()
 	case "rules-revert":
-		revision, err := strconv.ParseUint(form.Get("revision"), 10, 64)
+		version, err := s.findVersion(ruleHistoryBucket, form.Get("revision"))
 		if err != nil {
-			return "", errors.New("无效版本")
+			return "", err
 		}
 		var old json.RawMessage
-		ok, err := s.db.Get("rules", fmt.Sprintf("%020d", revision), &old)
-		if err != nil || !ok {
-			return "", errors.New("版本不存在")
+		if _, err := s.db.Get(ruleHistoryBucket, revisionKey(version.Revision), &old); err != nil {
+			return "", err
 		}
 		if err := s.validatePolicy(*m, old); err != nil {
 			return "", err
 		}
-		m.Rules.Published = old
+		published = old
 		m.Rules.Draft = old
+		act += " " + version.Title()
 	}
-	m.log("更新订阅规则 " + act)
-	if act == "rules-draft" {
+	if published != nil && publishedUnchanged(*m, published) {
 		return "", nil
 	}
+	m.log("更新订阅规则 " + act)
+	if published == nil {
+		return "", nil
+	}
+	m.Rules.Published = published
 	m.Rules.Revision++
-	return core.Put("rules", fmt.Sprintf("%020d", m.Rules.Revision), m.Rules.Published), nil
+	return core.Put(ruleHistoryBucket, revisionKey(m.Rules.Revision), m.Rules.Published) +
+		versionLabelSQL(ruleHistoryBucket, m.Rules.Revision, time.Now()), nil
 }
 
 func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {

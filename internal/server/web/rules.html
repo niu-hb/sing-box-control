@@ -2,7 +2,7 @@
 <section id="rules">
 <header class="section-head rules-header">
 <h1>订阅规则</h1>
-<span class="pill">{{if .Rules.Revision}}已发布版本 {{.Rules.Revision}}{{else}}使用内置默认规则{{end}}</span>
+<span class="pill">{{if .Rules.Revision}}已发布版本 {{.PublishedVersion}}{{else}}使用内置默认规则{{end}}</span>
 </header>
 <div class="card rules-profile-title">
 <form class="inline" method="post" action="{{.Base}}action">
@@ -42,19 +42,22 @@
 {{range $index, $output := .RulePreview}}<template data-rule-output="{{$index}}">{{$output.Body}}</template>{{end}}
 </div>
 </div>
-<details class="card rules-history">
+<details id="rules-history" class="card rules-history"{{if .Comparison}} open{{end}}>
 <summary>历史版本与恢复</summary>
 <div class="rules-history-actions">
-{{if .RuleHistory}}<form class="inline" method="post" action="{{.Base}}action">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>历史版本<select name="revision" required><option value="">选择版本</option>{{range .RuleHistory}}<option value="{{.}}">版本 {{.}}</option>{{end}}</select></label>
-<button name="action" value="rules-revert" data-confirm="将所选版本发布为新版本，并用它替换当前草稿？">恢复并发布</button>
+{{if .RuleHistory}}<form class="inline" method="get" action="{{.Base}}rules#rules-history">
+<label>历史版本（时间按 UTC）<select name="compare" required>{{template "version-options" versions .RuleHistory .Comparison}}</select></label>
+<button>查看差异</button>
 </form>{{end}}
 <form method="post" action="{{.Base}}action">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <button name="action" value="rules-default" data-confirm="将内置默认规则发布为新版本，并保留当前草稿？">发布内置默认</button>
 </form>
 </div>
+{{with .Comparison}}{{template "version-diff" .}}{{if .Changes}}<form method="post" action="{{$.Base}}action">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="revision" value="{{.Version.Revision}}">
+<button name="action" value="rules-revert" data-confirm="将所选版本发布为新版本，并用它替换当前草稿？">恢复并发布此版本</button>
+</form>{{end}}{{end}}
 </details>
 </section>
 {{end}}

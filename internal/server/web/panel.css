@@ -126,6 +126,12 @@
 .audit-scroll thead th { position: sticky; top: 0; }
 #audit > .card + .card { margin-top: 1rem; }
 #audit .tools p { margin: .4rem 0 0; }
+.version-diff { margin: .8rem 0; }
+.version-diff th, .version-diff td { vertical-align: top; }
+.version-diff td { white-space: normal; overflow-wrap: anywhere; }
+.version-diff td p { margin: 0; }
+.diff-added { color: var(--accent); }
+.diff-removed { color: var(--danger); }
 .help-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .help-grid h2 { font-size: 1.35rem; font-weight: 750; }
 .help-grid p, .help-grid dd { font-size: .9rem; }

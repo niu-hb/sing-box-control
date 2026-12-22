@@ -32,6 +32,13 @@ var pages = template.Must(template.New("panel").Funcs(template.FuncMap{
 		return t.Local().Format("01-02 15:04:05")
 	},
 	"bytes": formatBytes,
+	"versions": func(versions []historyVersion, comparison *versionComparison) versionOptions {
+		options := versionOptions{Versions: versions}
+		if comparison != nil {
+			options.Selected = comparison.Version.Revision
+		}
+		return options
+	},
 }).ParseFS(assets, "web/*.html"))
 
 func formatBytes(n uint64) string {
