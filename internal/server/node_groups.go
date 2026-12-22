@@ -197,10 +197,12 @@ func groupTrafficSQL(source string, nodes []string, from, to string) string {
 	}
 	scope := fmt.Sprintf("node IN (%s) AND %%[1]s>=%s AND %%[1]s<%s", strings.Join(quoted, ","), core.Quote(from), core.Quote(to))
 	if source == groupSourceProxy {
-		// Agents without proxy counters only report per-user traffic.
+		// Agents without proxy counters only report per-user traffic. An empty proxy
+		// row only marks a failed collection and must not hide that traffic.
 		return `WITH hours AS (
  SELECT node,hour,source,sum(rx) rx,sum(tx) tx FROM node_traffic_hourly
  WHERE source IN ('proxy','user') AND ` + fmt.Sprintf(scope, "hour") + ` GROUP BY node,hour,source
+ HAVING source='user' OR sum(rx)<>0 OR sum(tx)<>0
 )
 SELECT node,sum(rx) rx,sum(tx) tx FROM hours h WHERE source='proxy' OR NOT EXISTS (
  SELECT 1 FROM hours p WHERE p.node=h.node AND p.hour=h.hour AND p.source='proxy'
