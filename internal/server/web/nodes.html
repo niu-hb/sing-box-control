@@ -24,7 +24,7 @@
 {{if .Archived}}
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <button name="action" value="node-restore">恢复节点</button></form>
-<p class="subtext">恢复后需重签票据并重新注册。</p>
+<p class="subtext">恢复后需重签票据并重新注册，注册完成后自动启动代理服务。</p>
 {{else}}
 <form class="node-settings" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <label>节点别名<input name="name" value="{{.Name}}" maxlength="120" placeholder="默认用系统主机名"></label><label class="check"><input type="checkbox" name="drained" {{if .Drained}}checked{{end}}>从订阅排空节点</label><div class="action-row"><button name="action" value="node-save">保存节点</button>

@@ -258,7 +258,10 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 		}
 		m.log("签发节点注册票据 " + n.Name)
 	case "node-restore":
-		n.Archived = false
+		// Removal requested the stop, so a restored node has to run again.
+		n.Archived, n.StopRequested = false, false
+		m.Revision++
+		n.DesiredRevision = m.Revision
 		m.log("恢复节点 " + n.DisplayName())
 	case "node-archive", "node-start", "node-stop":
 		if n.Removing {
