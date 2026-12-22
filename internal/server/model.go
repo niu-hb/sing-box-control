@@ -75,6 +75,7 @@ type Rules struct {
 }
 
 const modelVersion = 3
+const auditLimit = 500
 
 type Model struct {
 	Version       int
@@ -112,8 +113,8 @@ func modelSQL(m Model) string { return core.Put("settings", "model", m) }
 
 func (m *Model) log(message string) {
 	m.Audit = append([]string{time.Now().UTC().Format(time.RFC3339) + "  " + message}, m.Audit...)
-	if len(m.Audit) > 150 {
-		m.Audit = m.Audit[:150]
+	if len(m.Audit) > auditLimit {
+		m.Audit = m.Audit[:auditLimit]
 	}
 }
 

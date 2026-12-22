@@ -1,3 +1,8 @@
 {{define "audit"}}
-<section id="audit"><div class="card tools"><ul class="audit">{{range .Audit}}<li>{{.}}</li>{{else}}<li>暂无记录</li>{{end}}</ul></div></section>
+<section id="audit">
+<div class="card"><div class="tools"><h2>登录记录</h2><p class="subtext">保留最近 500 条。同一 IP 一小时内的连续失败会合并计数。</p></div>
+<div class="scroll audit-scroll"><table><thead><tr><th>时间（UTC）</th><th>结果</th><th>来源 IP</th><th>次数</th></tr></thead><tbody>
+{{range .Logins}}<tr><td>{{.AtLabel}}</td><td{{if not .Success}} class="danger"{{end}}>{{if .Success}}登录成功{{else}}账号或密码错误{{end}}</td><td>{{.IP}}</td><td>{{.Count}}{{if gt .Count 1}} <small class="subtext">首次 {{.SinceLabel}}</small>{{end}}</td></tr>
+{{else}}<tr><td colspan="4" class="empty">暂无登录记录</td></tr>{{end}}</tbody></table></div></div>
+<div class="card tools"><h2>操作记录</h2><p class="subtext">保留最近 500 条，时间按 UTC 显示。</p><ul class="audit audit-scroll">{{range .Audit}}<li>{{.}}</li>{{else}}<li>暂无记录</li>{{end}}</ul></div></section>
 {{end}}

@@ -79,6 +79,7 @@ type pageView struct {
 	Draft, DraftDigest                                    string
 	DraftRejected                                         bool
 	Audit                                                 []string
+	Logins                                                []loginRecord
 }
 
 func (s *Server) totals() (map[string][2]uint64, map[string][2]uint64, error) {

@@ -171,6 +171,7 @@ func (s *Server) loadPanelPage(view *pageView) error {
 		}
 	case "audit":
 		view.Audit = m.Audit
+		view.Logins, err = s.loginRecords()
 	}
 	return err
 }

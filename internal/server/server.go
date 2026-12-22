@@ -306,6 +306,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	valid := core.VerifyPassword(a.Hash, r.PostForm.Get("password"))
 	if !valid || !same(a.Username, r.PostForm.Get("username")) {
+		s.recordLogin(r, false)
 		http.Error(w, "账号或密码错误", 401)
 		return
 	}
@@ -324,6 +325,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sessions[core.Digest(key)] = session{CSRF: core.Token(), AdminHash: core.Digest(a.Hash), Expires: expiry}
 	s.mu.Unlock()
+	s.recordLogin(r, true)
 	http.SetCookie(w, &http.Cookie{Name: "sbc_session", Value: key, Path: s.panelPath(), HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.protected(r), Expires: expiry})
 	page, ok := findPanelPage(r.PostForm.Get("page"))
 	if !ok {

@@ -122,6 +122,10 @@
 @media (max-width: 355px) {
   #overview .trend-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.audit-scroll { max-height: 29rem; overflow: auto; }
+.audit-scroll thead th { position: sticky; top: 0; }
+#audit > .card + .card { margin-top: 1rem; }
+#audit .tools p { margin: .4rem 0 0; }
 .help-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .help-grid h2 { font-size: 1.35rem; font-weight: 750; }
 .help-grid p, .help-grid dd { font-size: .9rem; }
