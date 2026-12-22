@@ -7,42 +7,10 @@ import (
 )
 
 const displayedHours = 24
-const (
-	hourlyMigration       = "hourly-traffic-v1"
-	nodeHoursMigration    = "node-hours-v1"
-	trafficGapsMigration  = "traffic-gaps-v1"
-	quotaTrafficMigration = "quota-traffic-v1"
-)
 
 type trafficHour struct {
 	Hour   string
 	RX, TX uint64
-}
-
-func (s *Server) backfillHourlyTraffic() error {
-	// The marker and aggregate are committed together so retries never add older batches twice.
-	return s.db.Write(`INSERT INTO user_traffic_hourly
- SELECT json_extract(j.value,'$.Subject'), substr(r.key,1,13),
-        sum(json_extract(j.value,'$.RX')), sum(json_extract(j.value,'$.TX'))
- FROM records r, json_each(r.value,'$.Traffic') j
- WHERE r.bucket='traffic' AND json_extract(j.value,'$.Source')='user'
-  AND NOT EXISTS (SELECT 1 FROM records WHERE bucket='settings' AND key=` + core.Quote(hourlyMigration) + `)
- GROUP BY 1,2;
- INSERT OR IGNORE INTO records VALUES('settings',` + core.Quote(hourlyMigration) + `,'true');`)
-}
-
-func (s *Server) backfillNodeHours() error {
-	const marker = nodeHoursMigration
-	return s.db.Write(`INSERT INTO node_traffic_hourly
- SELECT json_extract(r.value,'$.NodeID'), json_extract(j.value,'$.Source'),
-        json_extract(j.value,'$.Subject'), substr(r.key,1,13),
-        sum(json_extract(j.value,'$.RX')), sum(json_extract(j.value,'$.TX'))
- FROM records r,json_each(r.value,'$.Traffic') j
- WHERE r.bucket='traffic' AND json_extract(j.value,'$.Source') IN ('net','proxy','user')
- AND NOT EXISTS (SELECT 1 FROM records WHERE bucket='settings' AND key=` + core.Quote(marker) + `)
- GROUP BY 1,2,3,4
- ON CONFLICT(node,source,subject,hour) DO NOTHING;
- INSERT OR IGNORE INTO records VALUES('settings',` + core.Quote(marker) + `,'true');`)
 }
 
 func (s *Server) userTraffic(userID, period string) ([]trafficHour, error) {

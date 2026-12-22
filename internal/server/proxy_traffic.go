@@ -7,7 +7,6 @@ import (
 )
 
 const overviewTrendDays = 7
-const proxyMigration = "proxy-traffic-v1"
 
 // vnStat snapshots and kernel deltas describe the same interface. Select one
 // source per node/day; within the snapshot source an aligned day covers its hours.
@@ -30,25 +29,6 @@ const netDailySQL = `WITH daily_snapshots AS (
     SELECT 1 FROM traffic_daily v WHERE v.subject=d.subject AND v.day=d.day AND v.source='vnstat'
   ))
 ) `
-
-func (s *Server) backfillProxyTraffic() error {
-	return s.db.Write(`INSERT INTO proxy_traffic_daily
- SELECT node,day,sum(rx),sum(tx) FROM user_traffic_daily
- WHERE NOT EXISTS (SELECT 1 FROM records WHERE bucket='settings' AND key=` + core.Quote(proxyMigration) + `)
- GROUP BY node,day;
- INSERT OR IGNORE INTO records VALUES('settings',` + core.Quote(proxyMigration) + `,'true');`)
-}
-
-func (s *Server) backfillTrafficGaps() error {
-	const marker = trafficGapsMigration
-	return s.db.Write(`INSERT OR IGNORE INTO traffic_gaps_daily
-SELECT CASE json_extract(j.value,'$.Source') WHEN 'net' THEN 'net' ELSE 'proxy' END, substr(r.key,1,10)
-FROM records r,json_each(r.value,'$.Traffic') j
-WHERE r.bucket='traffic' AND instr(r.value,'"Gap":true')>0
-  AND json_extract(j.value,'$.Gap')=1 AND json_extract(j.value,'$.Source') IN ('net','user','proxy')
-  AND NOT EXISTS (SELECT 1 FROM records WHERE bucket='settings' AND key=` + core.Quote(marker) + `);
-INSERT OR IGNORE INTO records VALUES('settings',` + core.Quote(marker) + `,'true');`)
-}
 
 func (s *Server) loadOverviewTraffic(view *pageView, now time.Time) error {
 	monthStart := now.Format("2006-01") + "-01"

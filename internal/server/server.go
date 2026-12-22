@@ -62,10 +62,7 @@ const (
 	loginSharedInterval = 100 * time.Millisecond
 )
 
-const (
-	reportRetentionDays = 7
-	legacyReportBatch   = 100000
-)
+const reportRetentionDays = 7
 
 type session struct {
 	Feedback        map[string]panelFeedback
@@ -114,24 +111,6 @@ func New(config core.ServerConfig, db core.Store) (*Server, error) {
 		s.trusted = append(s.trusted, network)
 	}
 	if err := s.bootstrap(); err != nil {
-		return nil, err
-	}
-	if err := s.backfillHourlyTraffic(); err != nil {
-		return nil, err
-	}
-	if err := s.backfillNodeHours(); err != nil {
-		return nil, err
-	}
-	if err := s.backfillProxyTraffic(); err != nil {
-		return nil, err
-	}
-	if err := s.backfillTrafficGaps(); err != nil {
-		return nil, err
-	}
-	if err := s.backfillQuotaTraffic(); err != nil {
-		return nil, err
-	}
-	if err := s.migrateQuotaSchedules(time.Now().UTC()); err != nil {
 		return nil, err
 	}
 	if err := s.loadSubscriptionEndpoints(); err != nil {
@@ -348,9 +327,7 @@ func (s *Server) tidyReports(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	// Markers written before sampling times were recorded start their retention now.
-	sql := fmt.Sprintf("UPDATE records SET value=%s WHERE rowid IN (SELECT rowid FROM records WHERE bucket='report' AND value='true' LIMIT %d);\n",
-		core.Quote(reportMarker(now)), legacyReportBatch)
+	var sql strings.Builder
 	expired := now.AddDate(0, 0, -reportRetentionDays)
 	for id, n := range m.Nodes {
 		before := expired
@@ -358,10 +335,10 @@ func (s *Server) tidyReports(now time.Time) error {
 			before = n.OldestBatch
 		}
 		// '0' is the character after '/', so the range covers exactly this node's keys.
-		sql += fmt.Sprintf("DELETE FROM records WHERE bucket='report' AND key>%s AND key<%s AND value<%s;\n",
+		fmt.Fprintf(&sql, "DELETE FROM records WHERE bucket='report' AND key>%s AND key<%s AND value<%s;\n",
 			core.Quote(id+"/"), core.Quote(id+"0"), core.Quote(reportMarker(before)))
 	}
-	return s.db.Write(sql)
+	return s.db.Write(sql.String())
 }
 
 func reportMarker(at time.Time) string { return `"` + at.UTC().Format(stampKey) + `"` }

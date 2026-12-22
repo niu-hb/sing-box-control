@@ -80,12 +80,6 @@ func coreAuthorizationFailure(body io.Reader) error {
 	case protocol.AuthorizationInvalidSnapshot, protocol.AuthorizationRevisionConflict, protocol.AuthorizationDigestMismatch,
 		protocol.AuthorizationTooManyUsers, protocol.AuthorizationInvalidUser, protocol.AuthorizationInvalidCredential, protocol.AuthorizationDuplicateCredential:
 		return code
-	case "invalid user authorization":
-		return protocol.AuthorizationInvalidUser
-	case "invalid authorization snapshot":
-		return protocol.AuthorizationInvalidSnapshot
-	case "invalid or duplicate protocol credential":
-		return protocol.AuthorizationInvalidCredential
 	}
 	return nil
 }

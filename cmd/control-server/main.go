@@ -67,7 +67,7 @@ func run(args []string) error {
 	}
 	if os.Geteuid() == 0 && *configFile == defaultConfig {
 		switch args[0] {
-		case "initialized", "init", "admin", "backup", "import-settings", "transport", "status", "check", "run":
+		case "initialized", "init", "admin", "backup", "transport", "status", "check", "run":
 			if args[0] == "transport" && len(args) == 3 && (args[1] == "rollback" || args[1] == "renew") && args[2] == "--restart" {
 				if err := core.RunAs(componentName, []string{"transport", args[1]}); err != nil {
 					return err
@@ -105,11 +105,6 @@ func run(args []string) error {
 			return errors.New("use admin reset-password")
 		}
 		return account(db, args[2:], true)
-	case "import-settings":
-		if len(args) != 2 || args[1] != "--restored-state" || *configFile == defaultConfig {
-			return errors.New("use --config with a staging configuration and import-settings --restored-state")
-		}
-		return server.ImportSettings(db)
 	case "transport":
 		if len(args) < 2 || (args[1] != "rollback" && args[1] != "renew") {
 			return errors.New("use transport rollback or transport renew")

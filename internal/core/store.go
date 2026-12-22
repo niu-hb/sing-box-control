@@ -64,7 +64,6 @@ CREATE TABLE IF NOT EXISTS traffic_gaps_daily (source TEXT NOT NULL,day TEXT NOT
 CREATE TABLE IF NOT EXISTS proxy_traffic_daily (node TEXT NOT NULL,day TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(node,day));
 CREATE TABLE IF NOT EXISTS user_traffic_hourly (user_id TEXT NOT NULL,hour TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(user_id,hour));
 CREATE INDEX IF NOT EXISTS user_traffic_hourly_by_hour ON user_traffic_hourly(hour);
-CREATE TABLE IF NOT EXISTS user_quota_traffic (user_id TEXT NOT NULL,minute INTEGER NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(user_id,minute)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS user_quota_periods (
  user_id TEXT NOT NULL, start_at INTEGER NOT NULL, end_at INTEGER, mode TEXT NOT NULL,
  quota TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','active','ended')),

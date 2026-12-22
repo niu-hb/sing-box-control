@@ -84,8 +84,8 @@ if [[ $1 == upgrade ]]; then
 fi
 role=${1:-}
 case $role in
-  server) binary=sbc-control; legacy_unit=sing-box-control-server.service ;;
-  agent) binary=sbc-agent; legacy_unit=sing-box-control-agent.service ;;
+  server) binary=sbc-control ;;
+  agent) binary=sbc-agent ;;
   both)
     [[ -n $installer_path ]] || fail '请先将安装脚本保存到本地文件'
     shift
@@ -249,13 +249,9 @@ check_command_path() {
   local path=$1 binary_name=$2 target
   if [[ -L $path ]]; then
     target=$(readlink -- "$path")
-    [[ $target == "$bin_dir/$binary_name" ||
-       $binary_name == sbc-control && $target == "$bin_dir/control-server" ]] ||
-      fail "命令路径已由其他链接占用：$path"
+    [[ $target == "$bin_dir/$binary_name" ]] || fail "命令路径已由其他链接占用：$path"
   elif [[ -e $path ]]; then
-    [[ -f $path && $(stat -c %u -- "$path") == 0 ]] &&
-      grep -Fxq -- '# sing-box-control CLI compatibility launcher' "$path" ||
-      fail "命令路径已由其他文件占用：$path"
+    fail "命令路径已由其他文件占用：$path"
   fi
 }
 check_command_path "$command_path" "$binary"
@@ -284,15 +280,6 @@ if (( check )); then
 fi
 (( EUID==0 )) || fail '安装须在 root 下运行'
 command -v systemctl >/dev/null || fail '缺少 systemctl'
-check_legacy_unit() {
-  local old_unit=$1 enabled
-  enabled=$(systemctl is-enabled "$old_unit" 2>/dev/null || true)
-  if systemctl is-active --quiet "$old_unit" || [[ $enabled == enabled || $enabled == enabled-runtime ]]; then
-    fail "请先停止旧服务并取消开机启动：$old_unit"
-  fi
-}
-check_legacy_unit "$legacy_unit"
-if [[ $role == agent ]]; then check_legacy_unit sing-box-control-core.service; fi
 for utility in tar sha256sum runuser useradd install flock; do command -v "$utility" >/dev/null || fail "缺少 $utility"; done
 exec {install_lock_fd}>>/run/sing-box-control.install.lock
 flock -n "$install_lock_fd" || fail '已有 Sing-box Control 安装或升级正在运行'

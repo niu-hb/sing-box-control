@@ -116,20 +116,11 @@ func quotaEndSQL(end time.Time) string {
 	return strconv.FormatInt(end.Unix(), 10)
 }
 
-func insertQuotaPeriod(id string, p trafficPlan, quota string, start, end, now time.Time, seed bool) string {
+func insertQuotaPeriod(id string, p trafficPlan, quota string, start, end, now time.Time) string {
 	state := quotaPeriodState(start, end, now)
 	values := fmt.Sprintf("%s,%d,%s,%s,%s,%s", core.Quote(id), start.Unix(), quotaEndSQL(end),
 		core.Quote(p.Mode), core.Quote(quota), core.Quote(state))
-	if !seed {
-		return "INSERT INTO user_quota_periods(user_id,start_at,end_at,mode,quota,state) VALUES(" + values + ");\n"
-	}
-	query := fmt.Sprintf(" FROM user_quota_traffic WHERE user_id=%s AND minute>=%d",
-		core.Quote(id), quotaMinute(start))
-	if !end.IsZero() {
-		query += fmt.Sprintf(" AND minute<%d", quotaMinute(end))
-	}
-	return "INSERT INTO user_quota_periods(user_id,start_at,end_at,mode,quota,state,rx,tx) SELECT " +
-		values + ",COALESCE(sum(rx),0),COALESCE(sum(tx),0)" + query + ";\n"
+	return "INSERT INTO user_quota_periods(user_id,start_at,end_at,mode,quota,state) VALUES(" + values + ");\n"
 }
 
 func quotaPeriodState(start, end, now time.Time) string {
@@ -147,7 +138,7 @@ func (s *Server) quotaPeriodUpdates(u User, current quotaPeriod, now time.Time) 
 	quota := s.periodQuota(p)
 	start, end := p.window(now)
 	if current.UserID == "" {
-		return insertQuotaPeriod(u.ID, p, quota, start, end, now, true)
+		return insertQuotaPeriod(u.ID, p, quota, start, end, now)
 	}
 	var sql strings.Builder
 	state := current.State
@@ -170,7 +161,7 @@ func (s *Server) quotaPeriodUpdates(u User, current quotaPeriod, now time.Time) 
 			if p.Mode == quotaMonthly {
 				end = nextMonthlyEnd(anchor, next)
 			}
-			sql.WriteString(insertQuotaPeriod(u.ID, p, quota, next, end, now, false))
+			sql.WriteString(insertQuotaPeriod(u.ID, p, quota, next, end, now))
 			next = end
 		}
 	}
@@ -402,7 +393,7 @@ func (s *Server) openQuotaPeriod(after User, now time.Time) (string, error) {
 	start, end := p.window(now)
 	quota := s.periodQuota(p)
 	if len(rows) == 0 {
-		return insertQuotaPeriod(after.ID, p, quota, start, end, now, false), nil
+		return insertQuotaPeriod(after.ID, p, quota, start, end, now), nil
 	}
 	current := rows[0]
 	id := core.Quote(after.ID)
@@ -426,5 +417,5 @@ func (s *Server) openQuotaPeriod(after User, now time.Time) (string, error) {
 	default:
 		closeSQL = fmt.Sprintf("UPDATE user_quota_periods SET state='ended' WHERE user_id=%s AND start_at=%d;\n", id, current.StartAt)
 	}
-	return closeSQL + insertQuotaPeriod(after.ID, p, quota, start, end, now, false), nil
+	return closeSQL + insertQuotaPeriod(after.ID, p, quota, start, end, now), nil
 }

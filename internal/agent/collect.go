@@ -105,20 +105,6 @@ func localHourlySQL(now time.Time, samples []protocol.Traffic) string {
 	return sql.String()
 }
 
-func backfillLocalHours(db core.Store) error {
-	const marker = "local-hours-v1"
-	return db.Write(`
-INSERT INTO node_traffic_hourly
-SELECT '',json_extract(j.value,'$.Source'),json_extract(j.value,'$.Subject'),
-       substr(r.key,1,13),sum(json_extract(j.value,'$.RX')),sum(json_extract(j.value,'$.TX'))
-FROM records r,json_each(r.value,'$.Traffic') j
-WHERE r.bucket='outbox' AND json_extract(j.value,'$.Source') IN ('net','proxy','user')
- AND NOT EXISTS (SELECT 1 FROM records WHERE bucket='local' AND key=` + core.Quote(marker) + `)
-GROUP BY 1,2,3,4
-HAVING sum(json_extract(j.value,'$.RX'))<>0 OR sum(json_extract(j.value,'$.TX'))<>0
-ON CONFLICT(node,source,subject,hour) DO NOTHING;
-INSERT OR IGNORE INTO records VALUES('local',` + core.Quote(marker) + `,'true');`)
-}
 func delta(old, new counter, reset bool) (counter, bool) {
 	if reset || old.RX > new.RX || old.TX > new.TX {
 		return counter{}, true

@@ -36,10 +36,6 @@ func New(c core.AgentConfig, db core.Store) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := backfillLocalHours(db); err != nil {
-		cl.CloseIdleConnections()
-		return nil, err
-	}
 	return &Agent{Config: c, DB: db, client: cl, core: coreHTTP(c.CoreSocket)}, nil
 }
 
