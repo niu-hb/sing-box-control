@@ -426,27 +426,6 @@ UPDATE user_quota_periods AS p SET rx=p.rx+amounts.rx,tx=p.tx+amounts.tx,
  exceeded_at=COALESCE(p.exceeded_at, CASE WHEN p.quota<>'0' AND
     p.rx+amounts.rx+p.tx+amounts.tx>=CAST(p.quota AS NUMERIC) THEN max(%[5]d,p.start_at) END)
 FROM amounts WHERE p.user_id=amounts.id AND p.start_at=amounts.start_at;
-INSERT OR IGNORE INTO traffic_gaps_daily
-SELECT CASE json_extract(j.value,'$.Source') WHEN 'net' THEN 'net' ELSE 'proxy' END,%[2]s
-FROM records r,json_each(r.value,'$.Traffic') j
-WHERE EXISTS(SELECT 1 FROM accepted) AND r.bucket='traffic' AND r.key=%[3]s
-  AND json_extract(j.value,'$.Source') IN ('net','user','proxy')
-  AND (json_extract(j.value,'$.Gap')=1 OR (json_extract(j.value,'$.Source')='user' AND (EXISTS (
-    SELECT 1 FROM user_quota_gaps g WHERE g.user_id=json_extract(j.value,'$.Subject') AND g.start_at<=%[5]d AND g.end_at>%[5]d
-  ) OR NOT EXISTS (
-    SELECT 1 FROM user_quota_periods p WHERE p.user_id=json_extract(j.value,'$.Subject') AND (
-      (COALESCE(json_extract(j.value,'$.Cycle'),0)>0 AND p.start_at=json_extract(j.value,'$.Cycle')) OR
-      (COALESCE(json_extract(j.value,'$.Cycle'),0)=0 AND p.start_at<=%[5]d AND (p.end_at IS NULL OR p.end_at>%[5]d))
-    )
-  ))));
-INSERT INTO net_latest
-SELECT %[1]s,json_extract(j.value,'$.Source'),%[3]s,
-       json_extract(j.value,'$.RX'),json_extract(j.value,'$.TX')
-FROM records r,json_each(r.value,'$.Traffic') j
-WHERE EXISTS(SELECT 1 FROM accepted) AND r.bucket='traffic' AND r.key=%[3]s
-  AND (json_extract(j.value,'$.Source')='net' OR
-       (json_extract(j.value,'$.Source')='vnstat' AND json_extract(j.value,'$.Period')='total'))
-ON CONFLICT(node) DO UPDATE SET source=excluded.source,stamp=excluded.stamp,rx=excluded.rx,tx=excluded.tx WHERE excluded.stamp>net_latest.stamp;
 DELETE FROM accepted;
 `, quotedNode, quotedDay, key, core.Quote(at.Format(core.TrafficHourLayout)), at.Unix(), core.Quote(at.Format(stampKey)))
 }

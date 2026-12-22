@@ -60,7 +60,6 @@ func Open(dir, binary string) (Store, error) {
 	err = s.Write(`CREATE TABLE IF NOT EXISTS records (bucket TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(bucket,key));
 CREATE TABLE IF NOT EXISTS traffic_daily (subject TEXT NOT NULL,source TEXT NOT NULL,day TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(subject,source,day));
 CREATE TABLE IF NOT EXISTS user_traffic_daily (node TEXT NOT NULL,user_id TEXT NOT NULL,day TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(node,user_id,day));
-CREATE TABLE IF NOT EXISTS traffic_gaps_daily (source TEXT NOT NULL,day TEXT NOT NULL,PRIMARY KEY(source,day));
 CREATE TABLE IF NOT EXISTS proxy_traffic_daily (node TEXT NOT NULL,day TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(node,day));
 CREATE TABLE IF NOT EXISTS user_traffic_hourly (user_id TEXT NOT NULL,hour TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,PRIMARY KEY(user_id,hour));
 CREATE INDEX IF NOT EXISTS user_traffic_hourly_by_hour ON user_traffic_hourly(hour);
@@ -85,7 +84,8 @@ CREATE TABLE IF NOT EXISTS net_traffic_snapshots (
  rx INTEGER NOT NULL, tx INTEGER NOT NULL, PRIMARY KEY(node,period)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS net_traffic_snapshots_by_period ON net_traffic_snapshots(period);
-CREATE TABLE IF NOT EXISTS net_latest (node TEXT PRIMARY KEY, source TEXT NOT NULL, stamp TEXT NOT NULL, rx INTEGER NOT NULL, tx INTEGER NOT NULL);`)
+DROP TABLE IF EXISTS traffic_gaps_daily;
+DROP TABLE IF EXISTS net_latest;`)
 	return s, err
 }
 
