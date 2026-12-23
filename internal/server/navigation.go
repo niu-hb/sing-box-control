@@ -222,20 +222,6 @@ func (s *Server) loadUserTraffic(view *pageView, m Model) error {
 }
 
 func (s *Server) loadNodeViews(view *pageView, m Model, totals map[string][2]uint64, now time.Time) error {
-	var snapshot probeSnapshot
-	probeEnabled := view.Page.Path == "nodes" && s.config.ProbeUserID != ""
-	var targets map[string]subscription.Endpoint
-	if probeEnabled {
-		if _, err := s.db.Get("settings", probeSnapshotKey, &snapshot); err != nil {
-			return err
-		}
-		if snapshot.UserID != s.config.ProbeUserID {
-			snapshot = probeSnapshot{}
-		}
-		if user := m.Users[s.config.ProbeUserID]; user.proxyAllowed() {
-			targets = probeEndpoints(m, user)
-		}
-	}
 	for _, node := range m.Nodes {
 		if node.Archived != (view.Page.Path == "nodes" && view.ShowArchived) {
 			continue
@@ -258,9 +244,6 @@ func (s *Server) loadNodeViews(view *pageView, m Model, totals map[string][2]uin
 		}
 		item.RX, item.TX = totals[node.ID][0], totals[node.ID][1]
 		item.GroupName = m.Groups[node.Group].Name
-		if view.Page.Path == "nodes" {
-			populateProbeView(&item, probeEnabled, targets, snapshot, now)
-		}
 		view.Nodes = append(view.Nodes, item)
 	}
 	sort.Slice(view.Nodes, func(i, j int) bool { return view.Nodes[i].DisplayName() < view.Nodes[j].DisplayName() })

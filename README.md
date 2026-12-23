@@ -90,7 +90,7 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 自签证书有效期为 825 天，已签发的旧证书仍以原到期时间为准。概览会在到期前 30 天提示。证书过期后 Control 仍可启动，Agent 会因校验失败无法上报，也收不到新的授权，代理继续运行。续签按以下顺序执行，可避免上报中断：
 
 1. 在管理服务器执行 `sudo sbc-control transport renew`，命令会输出新证书路径。此时服务仍使用旧证书。
-2. 将新证书内容追加到每个节点的 `ca_file`，默认是 `/etc/sing-box-control/agent-ca.pem`，保留旧证书，然后重启 `sbc-agent.service`。独立拨测主机的 `--ca-file` 也要同步更新。
+2. 将新证书内容追加到每个节点的 `ca_file`，默认是 `/etc/sing-box-control/agent-ca.pem`，保留旧证书，然后重启 `sbc-agent.service`。
 3. 重启 `sbc-control.service` 启用新证书，确认节点恢复上报后，可从 `ca_file` 移除旧证书。
 
 `files` 模式的证书文件由外部服务续签，Control 每小时检查一次，新文件通过校验后自动启用，无需重启。
@@ -117,18 +117,6 @@ sudo sbc-control restore --input /var/lib/sing-box-control/server/backups/contro
 恢复输出到全新目录。`configuration.json` 是原服务配置，`control.db` 是对应服务的状态库。附加文件在 `files/` 下，`included-files.json` 记录包内路径对应的原路径。迁机时按清单将文件部署到目标路径，给 Agent、Core 或 Control 分别设置原服务需要的属主与访问权限，再运行相应的 `check` 命令。接管原节点身份前先停止旧节点。默认安装的管理端备份由 `sbc-control` 账户执行，输出目录和附加文件需要对该账户分别可写和可读。
 
 恢复较早的 Control 备份后，Control 会继续接收流量上报。如果运行中的 Core 授权版本高于管理端目标，或者版本相同但 Agent 上报的授权摘要不同，Control 会让该节点短暂停止 Core 后按恢复出的授权重新启动。重同步期间该节点会暂时从订阅中移除，原有代理连接会断开。
-
-## 公网入口拨测
-
-在 Control 创建专用拨测用户，分配需要检查的节点，建立有效配额并生成订阅。把用户详情地址中的 `selected` 值写到 `server.json` 的 `probe_user_id`，重启 Control。使用反代时，将 `/api/v1/probe/` 一并转发。
-
-在独立于被测节点的主机上，使用已安装的标准 sing-box 客户端运行下面的命令。私有令牌文件只填写该专用用户的订阅令牌，Linux 文件权限为 `0600`。加 `--interval 5m` 可持续拨测，省略则执行一次。私有 CA 可用 `--ca-file` 指定。
-
-```bash
-sbc-control probe --manager-url https://control.example --token-file /path/to/probe-token
-```
-
-拨测会使用订阅相同的入口参数，通过代理向 Control 发起 HTTPS 请求。节点详情显示每个协议入口的结果和耗时，超过 15 分钟的结果标为过期。拨测失败不会修改节点在线状态或订阅发布策略。升级时先更新 Control，再更新所有节点，未更新的节点会暂时无法上报。
 
 ## 构建
 

@@ -18,11 +18,10 @@ type nodeView struct {
 	AgentState, CoreState, AuthorizationState string
 	AuthorizationAlert                        bool
 	AuthorizationFailure                      string
-	ProbeSummary, BacklogAge                  string
+	BacklogAge                                string
 	GroupName                                 string
 	VersionLabel                              string
 	VersionMismatch                           bool
-	PublicEndpoints                           []publicEndpointView
 }
 type userView struct {
 	Traffic                    []trafficHour

@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"sing-box-control/internal/core"
-	"sing-box-control/internal/protocol"
 	"sing-box-control/internal/subscription"
 )
 
@@ -152,11 +151,6 @@ func (s *Server) routeMux(panel, sub string) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/agent/enroll", s.enroll)
 	mux.HandleFunc("POST /api/v1/agent/sync", s.syncAgent)
-	if s.config.ProbeUserID != "" {
-		mux.HandleFunc("GET "+protocol.ProbePath+"targets", s.probeTargets)
-		mux.HandleFunc("POST "+protocol.ProbePath+"results", s.saveProbeResults)
-		mux.HandleFunc("GET "+protocol.ProbePath+"check", probeCheck)
-	}
 	mux.HandleFunc("GET "+sub+"{token}", s.subscription)
 	if sub == core.DefaultSubscriptionPath {
 		mux.HandleFunc("GET /subscription/{token}", s.subscription)

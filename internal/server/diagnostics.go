@@ -1,19 +1,11 @@
 package server
 
 import (
-	"fmt"
 	"time"
 
 	"sing-box-control/internal/core"
 	"sing-box-control/internal/protocol"
-	"sing-box-control/internal/subscription"
 )
-
-type publicEndpointView struct {
-	subscription.Endpoint
-	ProbeLabel string
-	ProbeAt    time.Time
-}
 
 type userNodeAccess struct {
 	ID, Name, State string
@@ -105,64 +97,6 @@ func authorizationFailureLabel(reason protocol.AuthorizationFailure) string {
 		return "Core 管理接口不可达"
 	default:
 		return "请查看 Agent 日志"
-	}
-}
-
-func populateProbeView(view *nodeView, enabled bool, targets map[string]subscription.Endpoint, snapshot probeSnapshot, now time.Time) {
-	expected, ok, failed := 0, 0, 0
-	for _, e := range view.Endpoints {
-		row := publicEndpointView{Endpoint: e, ProbeLabel: "待拨测"}
-		if !e.Published || view.Drained || view.Archived || view.Revoked || view.stopWanted() {
-			row.ProbeLabel = "未参与拨测"
-		} else if !enabled {
-			row.ProbeLabel = "未配置"
-		} else {
-			expected++
-			key := probeEndpointKey(view.ID, e)
-			if _, eligible := targets[key]; !eligible {
-				row.ProbeLabel = "拨测账号授权未就绪"
-			} else if result, found := snapshot.Results[key]; found {
-				row.ProbeAt = snapshot.At
-				if now.Sub(snapshot.At) > probeFreshness {
-					row.ProbeLabel = "结果已过期"
-				} else {
-					row.ProbeLabel = probeLabel(result)
-					if result.Status == protocol.ProbeOK {
-						ok++
-					} else {
-						failed++
-					}
-				}
-			}
-		}
-		view.PublicEndpoints = append(view.PublicEndpoints, row)
-	}
-	switch {
-	case !enabled:
-		view.ProbeSummary = "未配置"
-	case expected == 0:
-		view.ProbeSummary = "无待测入口"
-	default:
-		view.ProbeSummary = fmt.Sprintf("通过 %d / %d", ok, expected)
-		if failed > 0 {
-			view.ProbeSummary += fmt.Sprintf(" · 失败 %d", failed)
-		}
-		if waiting := expected - ok - failed; waiting > 0 {
-			view.ProbeSummary += fmt.Sprintf(" · 待验证 %d", waiting)
-		}
-	}
-}
-
-func probeLabel(result protocol.ProbeResult) string {
-	switch result.Status {
-	case protocol.ProbeOK:
-		return fmt.Sprintf("通过 · %d ms", result.LatencyMS)
-	case protocol.ProbeClient:
-		return "拨测客户端未启动"
-	case protocol.ProbeResponse:
-		return "HTTPS 响应异常"
-	default:
-		return "代理连通失败"
 	}
 }
 
