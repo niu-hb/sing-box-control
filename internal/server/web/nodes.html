@@ -20,7 +20,7 @@
 {{if .GroupName}}<p class="subtext">服务器组 <a href="{{$.Base}}groups?selected={{.Group}}">{{.GroupName}}</a></p>{{end}}
 {{if .GroupBlocked}}<p class="warning" role="status">所在服务器组已达到流量上限，代理服务已停止。新周期开始或调高上限后自动恢复。</p>{{end}}
 <p class="subtext">时间按 UTC 显示 · 网卡采集 {{stamp .Status.SampledAt}} · 用户统计 {{.Status.Stats}} · 最后成功采样 {{stamp .Status.LastStatsAt}}{{if and .Status.Apply (ne .Status.Apply "已生效")}} · {{.Status.Apply}}{{end}}</p>
-{{if not .Heartbeat.IsZero}}<p class="subtext">上次上报确认后待传 {{if and (not .Status.PendingExact) .Status.Pending}}至少 {{end}}{{.Status.Pending}} 批{{if .BacklogAge}} · 最老已积压 {{.BacklogAge}}{{end}}</p>{{end}}
+{{if not .Heartbeat.IsZero}}<p class="subtext">上次上报确认后待传 {{.Status.Pending}} 批{{if .BacklogAge}} · 最老已积压 {{.BacklogAge}}{{end}}</p>{{end}}
 {{if .Archived}}
 <form class="inline" method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <button name="action" value="node-restore">恢复节点</button></form>
