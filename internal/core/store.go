@@ -85,7 +85,8 @@ CREATE TABLE IF NOT EXISTS net_traffic_snapshots (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS net_traffic_snapshots_by_period ON net_traffic_snapshots(period);
 DROP TABLE IF EXISTS traffic_gaps_daily;
-DROP TABLE IF EXISTS net_latest;`)
+DROP TABLE IF EXISTS net_latest;
+DROP TABLE IF EXISTS user_quota_traffic;`)
 	return s, err
 }
 

@@ -69,11 +69,6 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "invalid or expired ticket", 401)
 }
 
-type trafficRecord struct {
-	NodeID string
-	protocol.Batch
-}
-
 func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 	token := bearer(r)
 	if token == "" {
@@ -347,7 +342,7 @@ func trafficBatchSQL(m Model, nodeID string, b protocol.Batch, now time.Time) st
 	key := nodeID + "/" + b.ID
 	rowKey := b.At.UTC().Format(stampKey) + "/" + key
 	// The marker outlives raw traffic until the Agent drops the batch from its queue.
-	onlyNew := strings.Replace(core.Put("traffic", rowKey, trafficRecord{nodeID, b}), "INSERT OR REPLACE INTO records VALUES (", "INSERT OR IGNORE INTO records SELECT ", 1)
+	onlyNew := strings.Replace(core.Put("traffic", rowKey, b), "INSERT OR REPLACE INTO records VALUES (", "INSERT OR IGNORE INTO records SELECT ", 1)
 	return "INSERT OR IGNORE INTO records VALUES('report'," + core.Quote(key) + "," + marker + ");\n" +
 		strings.TrimSuffix(onlyNew, ");\n") + " WHERE changes()=1;\n" + trafficSQL(rowKey, nodeID, b.At.UTC())
 }
