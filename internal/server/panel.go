@@ -173,8 +173,8 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 	switch act {
 	case "node-create", "node-ticket", "node-save", "node-archive", "node-restore", "node-start", "node-stop":
 		secret, err = s.updateNode(&m, id, form, act)
-	case "batch-ignore", "batch-retry":
-		return "流量档案已处理", "", s.resolveBatch(m, form, act, operator)
+	case "batch-ignore":
+		return "流量档案已处理", "", s.ignoreBatch(m, form.Get("batch_key"), operator)
 	case "user-save", "user-traffic-plan", "user-toggle", "user-subscription", "user-rotate", "user-credential", "user-disable-subscription", "user-import-subscription", "user-archive", "user-restore":
 		now := time.Now().UTC()
 		if act == "user-traffic-plan" {

@@ -1,11 +1,9 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
-	"net/url"
 	"time"
 
 	"sing-box-control/internal/core"
@@ -69,8 +67,8 @@ func (s *Server) loadRejectedBatches(view *pageView, m Model) error {
 	return nil
 }
 
-func (s *Server) resolveBatch(m Model, form url.Values, action, operator string) error {
-	key := form.Get("batch_key")
+// ignoreBatch settles a rejected batch and keeps its record for reference.
+func (s *Server) ignoreBatch(m Model, key, operator string) error {
 	var item rejectedBatch
 	found, err := s.db.Get("rejected_report", key, &item)
 	if err != nil {
@@ -79,35 +77,7 @@ func (s *Server) resolveBatch(m Model, form url.Values, action, operator string)
 	if !found || item.Resolution != "" {
 		return errors.New("批次不存在或已处理")
 	}
-	now := time.Now().UTC()
-	var sql string
-	item.ResolvedAt = now
-	item.ResolvedBy = operator
-	item.Resolution = "已忽略"
-	if action == "batch-retry" {
-		var corrected protocol.Batch
-		if err := json.Unmarshal([]byte(form.Get("corrected_batch")), &corrected); err != nil {
-			return errors.New("请提交有效的流量批次 JSON")
-		}
-		corrected.ID = item.Batch.ID
-		if reason := batchProblem(corrected); reason != "" {
-			return errors.New(reason)
-		}
-		if err := s.refreshQuotaPeriods(m, now); err != nil {
-			return err
-		}
-		item.Resolution = "已修正并入账"
-		sql = trafficBatchSQL(m, item.Node, corrected, now)
-	}
+	item.Resolution, item.ResolvedBy, item.ResolvedAt = "已忽略", operator, time.Now().UTC()
 	m.log(item.Resolution + "异常流量批次 " + item.Batch.ID)
-	if err := s.db.Write(sql + core.Put("rejected_report", key, item) + modelSQL(m)); err != nil {
-		return err
-	}
-	if action == "batch-retry" {
-		if err := s.reconcileQuotaBlocks(&m, now); err != nil {
-			log.Printf("panel action %q: %v", action, err)
-			return errors.New("已入账，流量限制将在后台重试更新")
-		}
-	}
-	return nil
+	return s.db.Write(core.Put("rejected_report", key, item) + modelSQL(m))
 }

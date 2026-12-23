@@ -5,9 +5,7 @@
 <a href="{{$.Base}}batch?id={{.Key}}">下载原批次 {{.BatchID}}</a>
 {{if not .Resolution}}
 <form method="post" action="{{$.Base}}action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="batch_key" value="{{.Key}}">
-<label>修正后的流量批次 JSON<textarea name="corrected_batch" rows="3"></textarea></label>
-<button name="action" value="batch-retry">修正并入账</button>
-<button name="action" value="batch-ignore" data-confirm="确认忽略这批流量并保留档案？">确认忽略</button></form>
+<button name="action" value="batch-ignore" data-confirm="忽略后这批流量不计入统计，档案会保留。继续吗？">忽略</button></form>
 {{else}}<p class="subtext">{{.ResolvedBy}} · {{stamp .ResolvedAt}} UTC</p>{{end}}</article>
 {{else}}<p class="subtext">暂无异常批次。</p>{{end}}
 </div>
