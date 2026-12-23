@@ -31,7 +31,8 @@ var pages = template.Must(template.New("panel").Funcs(template.FuncMap{
 		}
 		return t.UTC().Format("01-02 15:04:05")
 	},
-	"bytes": formatBytes,
+	"bytes":          formatBytes,
+	"controlVersion": func() string { return core.Version },
 	"versions": func(versions []historyVersion, comparison *versionComparison) versionOptions {
 		options := versionOptions{Versions: versions}
 		if comparison != nil {

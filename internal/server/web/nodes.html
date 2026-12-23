@@ -3,9 +3,9 @@
 <nav class="selection-tabs" aria-label="节点范围"><a href="{{.Base}}nodes"{{if not .ShowArchived}} aria-current="true"{{end}}>当前节点</a><a href="?archived=1"{{if .ShowArchived}} aria-current="true"{{end}}>已归档</a></nav>
 <div class="card">
 {{if not .ShowArchived}}<form class="inline" method="post" action="{{.Base}}action"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>节点别名<input name="name" placeholder="可选，默认用系统主机名" maxlength="120"></label><button class="primary" name="action" value="node-create">注册节点并签发票据</button></form>{{end}}
-<div class="scroll"><table><thead><tr><th>节点</th><th>Agent</th><th>最近上报成功（UTC）</th><th>Core</th><th>授权</th><th>最近授权生效（UTC）</th><th>公网拨测</th><th>服务器组</th><th>网卡流量（近 365 天）</th></tr></thead><tbody>
-{{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{.AgentState}}</td><td>{{stamp .Heartbeat}}</td><td>{{.CoreState}}</td><td{{if .AuthorizationAlert}} class="danger"{{end}}>{{.AuthorizationState}}</td><td>{{stamp .Authorization.LastAppliedAt}}</td><td>{{.ProbeSummary}}</td><td>{{if .GroupName}}<a href="{{$.Base}}groups?selected={{.Group}}">{{.GroupName}}</a>{{else}}—{{end}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
-{{else}}<tr><td colspan="9" class="empty">{{if $.ShowArchived}}暂无已归档节点。{{else}}还没有注册节点。{{end}}</td></tr>{{end}}</tbody></table></div></div>
+<div class="scroll"><table><thead><tr><th>节点</th><th>Agent</th><th>最近上报成功（UTC）</th><th>Core</th><th>版本</th><th>授权</th><th>最近授权生效（UTC）</th><th>公网拨测</th><th>服务器组</th><th>网卡流量（近 365 天）</th></tr></thead><tbody>
+{{range .Nodes}}<tr {{if eq .ID $.Selected}}class="row-selected"{{end}}><th><a href="?{{if $.ShowArchived}}archived=1&amp;{{end}}selected={{.ID}}"{{if eq .ID $.Selected}} aria-current="true"{{end}}>{{.DisplayName}}</a></th><td>{{.AgentState}}</td><td>{{stamp .Heartbeat}}</td><td>{{.CoreState}}</td><td{{if .VersionMismatch}} class="danger" title="与管理端版本 {{controlVersion}} 不一致"{{end}}>{{.VersionLabel}}</td><td{{if .AuthorizationAlert}} class="danger"{{end}}>{{.AuthorizationState}}</td><td>{{stamp .Authorization.LastAppliedAt}}</td><td>{{.ProbeSummary}}</td><td>{{if .GroupName}}<a href="{{$.Base}}groups?selected={{.Group}}">{{.GroupName}}</a>{{else}}—{{end}}</td><td>{{bytes .RX}} ↓ · {{bytes .TX}} ↑</td></tr>
+{{else}}<tr><td colspan="10" class="empty">{{if $.ShowArchived}}暂无已归档节点。{{else}}还没有注册节点。{{end}}</td></tr>{{end}}</tbody></table></div></div>
 {{range .Nodes}}{{if eq .ID $.Selected}}{{$host := .}}
 <div class="record-layout">
 <div class="card record-card"><h2>{{.DisplayName}}</h2>
@@ -33,7 +33,8 @@
 {{if .StopRequested}}<button name="action" value="node-start">启动</button>{{else}}<button name="action" value="node-stop" data-confirm="关闭该节点的代理服务？">关机</button>{{end}}
 <button name="action" value="node-archive" class="danger" data-confirm="立即撤下订阅入口，关机并完成上报后移除节点。继续吗？">移除节点</button>{{end}}</div></form>{{end}}
 </div><div class="card record-card"><h2>协议入口</h2>
-{{if or .Status.Version .Status.CoreVersion}}<p class="subtext">{{if .Status.Version}}Agent {{.Status.Version}}{{end}}{{if and .Status.Version .Status.CoreVersion}} · {{end}}{{if .Status.CoreVersion}}Core {{.Status.CoreVersion}}{{end}}</p>{{end}}
+{{if or .Status.Version .Status.CoreVersion}}<p class="subtext">{{if .Status.Version}}Agent {{.Status.Version}}{{end}}{{if and .Status.Version .Status.CoreVersion}} · {{end}}{{if .Status.CoreVersion}}Core {{.Status.CoreVersion}}{{end}} · 管理端 {{controlVersion}}</p>{{end}}
+{{if .VersionMismatch}}<p class="warning" role="status">节点版本与管理端不一致，请升级到相同版本。</p>{{end}}
 {{if .AppliedInbounds}}<p class="subtext">Core 当前入站{{range $tag, $kind := .AppliedInbounds}} · {{$tag}} ({{$kind}}{{with index $host.Status.CorePorts $tag}}, 端口 {{.}}{{end}}){{end}}</p>{{end}}
 <div class="scroll"><table><thead><tr><th>入站标签</th><th>协议</th><th>公开地址</th><th>端口</th><th>TLS 名称</th><th>订阅发布</th><th>公网拨测</th></tr></thead><tbody>
 {{range .PublicEndpoints}}<tr><th>{{.Tag}}</th><td>{{.Protocol}}</td><td>{{.Server}}</td><td>{{.Port}}</td><td>{{with .TLS.ServerName}}{{.}}{{else}}—{{end}}</td><td>{{if .Published}}已发布{{else}}未发布{{end}}</td><td>{{.ProbeLabel}}{{if not .ProbeAt.IsZero}}<small class="user-stats-note">{{stamp .ProbeAt}} UTC</small>{{end}}</td></tr>

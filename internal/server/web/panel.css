@@ -102,7 +102,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .overview-metrics article { padding: 1.4rem 1.5rem; }
 .overview-metrics strong { font-size: clamp(1.25rem, 2.35vw, 2.3rem); }
 #nodes, #users, #rules, #audit, #help { margin-top: 1rem; }
-#pending { margin-top: 1rem; padding: 1.1rem 1.2rem; }
+#pending, #runtime { margin-top: 1rem; padding: 1.1rem 1.2rem; }
 #pending > ul:empty { display: none; }
 .rejected-batches article > p { overflow-wrap: anywhere; }
 .rejected-batches h3 { margin: 1rem 0 .55rem; color: var(--blue); font-size: 1rem; }

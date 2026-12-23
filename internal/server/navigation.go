@@ -259,6 +259,9 @@ func (s *Server) loadNodeViews(view *pageView, m Model, totals map[string][2]uin
 		if item.AuthorizationAlert {
 			view.AuthorizationAlerts++
 		}
+		if item.VersionMismatch {
+			view.VersionMismatches++
+		}
 		if item.Online {
 			view.Online++
 		}

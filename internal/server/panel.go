@@ -22,6 +22,8 @@ type nodeView struct {
 	AuthorizationFailure                      string
 	ProbeSummary, BacklogAge                  string
 	GroupName                                 string
+	VersionLabel                              string
+	VersionMismatch                           bool
 	PublicEndpoints                           []publicEndpointView
 }
 type userView struct {
@@ -66,7 +68,7 @@ type pageView struct {
 	Month, GroupFilter, NodeFilter                        string
 	Stats                                                 *trafficStats
 	BlockedGroups                                         []string
-	AuthorizationAlerts                                   int
+	AuthorizationAlerts, VersionMismatches                int
 	Base, CSRF, Revealed, Notice                          string
 	Secure                                                bool
 	Nodes                                                 []nodeView

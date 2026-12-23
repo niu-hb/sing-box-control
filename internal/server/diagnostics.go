@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"sing-box-control/internal/core"
 	"sing-box-control/internal/protocol"
 	"sing-box-control/internal/subscription"
 )
@@ -22,6 +23,7 @@ const authorizationAlertFailures = 3
 
 func (s *Server) nodeDiagnostics(n Node, now time.Time) nodeView {
 	view := nodeView{Node: n, Online: s.nodeOnline(n, now)}
+	view.VersionLabel, view.VersionMismatch = nodeVersion(n.Status)
 	switch {
 	case n.Archived:
 		view.AgentState = "已归档"
@@ -65,6 +67,22 @@ func (s *Server) nodeDiagnostics(n Node, now time.Time) nodeView {
 		view.BacklogAge = max(0, now.Sub(n.Status.OldestUnsent)).Truncate(time.Second).String()
 	}
 	return view
+}
+
+// nodeVersion compares the last reported versions with this Control. Core reports none while stopped.
+func nodeVersion(status protocol.Status) (label string, mismatch bool) {
+	agent, coreVersion := status.Version, status.CoreVersion
+	mismatch = (agent != "" && agent != core.Version) || (coreVersion != "" && coreVersion != core.Version)
+	switch {
+	case agent == "" && coreVersion == "":
+		return "—", false
+	case coreVersion == "":
+		return "Agent " + agent, mismatch
+	case agent == coreVersion:
+		return agent, mismatch
+	default:
+		return "Agent " + agent + " · Core " + coreVersion, mismatch
+	}
 }
 
 func authorizationFailureLabel(reason protocol.AuthorizationFailure) string {
