@@ -20,6 +20,9 @@ import (
 
 var Version = "v0.5.10"
 
+// TokenLength is the size of every value returned by Token.
+const TokenLength = 43
+
 func Token() string {
 	return base64.RawURLEncoding.EncodeToString(random(32))
 }

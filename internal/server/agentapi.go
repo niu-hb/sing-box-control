@@ -28,12 +28,12 @@ const (
 
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAttempt(r, "enroll") {
-		http.Error(w, "rate limited", 429)
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
 		return
 	}
 	var req protocol.Enroll
-	if core.Decode(w, r, &req) != nil || len(req.Ticket) != 43 {
-		http.Error(w, "invalid ticket", 400)
+	if core.Decode(w, r, &req) != nil || len(req.Ticket) != core.TokenLength {
+		http.Error(w, "invalid ticket", http.StatusBadRequest)
 		return
 	}
 	s.mu.Lock()
@@ -41,7 +41,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	m, err := model(s.db)
 	if err != nil {
 		log.Printf("load state: %v", err)
-		http.Error(w, "store unavailable", 503)
+		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	for id, n := range m.Nodes {
@@ -60,24 +60,24 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		m.log("节点完成注册 " + n.DisplayName())
 		if err = s.db.Write(modelSQL(m)); err != nil {
 			log.Printf("agent enrollment: %v", err)
-			http.Error(w, "store unavailable", 503)
+			http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		core.JSON(w, protocol.Identity{ID: id, Token: token})
 		return
 	}
-	http.Error(w, "invalid or expired ticket", 401)
+	http.Error(w, "invalid or expired ticket", http.StatusUnauthorized)
 }
 
 func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 	token := bearer(r)
 	if token == "" {
-		http.Error(w, "invalid credential", 401)
+		http.Error(w, "invalid credential", http.StatusUnauthorized)
 		return
 	}
 	var req protocol.Report
 	if core.Decode(w, r, &req) != nil || !validReport(req) {
-		http.Error(w, "invalid report", 400)
+		http.Error(w, "invalid report", http.StatusBadRequest)
 		return
 	}
 	s.mu.Lock()
@@ -85,7 +85,7 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 	m, err := model(s.db)
 	if err != nil {
 		log.Printf("load state: %v", err)
-		http.Error(w, "store unavailable", 503)
+		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	hash := core.Digest(token)
@@ -95,7 +95,7 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		now := time.Now().UTC()
 		if now.Before(s.actions[id]) {
-			http.Error(w, "rate limited", 429)
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
 			return
 		}
 		s.actions[id] = now.Add(500 * time.Millisecond)
@@ -130,13 +130,13 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		resp, err := s.commitReport(m, n, req)
 		if err != nil {
 			log.Printf("agent sync %s: %v", id, err)
-			http.Error(w, "sync unavailable", 503)
+			http.Error(w, "sync unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		core.JSON(w, resp)
 		return
 	}
-	http.Error(w, "invalid credential", 401)
+	http.Error(w, "invalid credential", http.StatusUnauthorized)
 }
 
 // oldestBatch relies on the Agent sending its queue from the oldest batch. These

@@ -55,7 +55,7 @@ func (a *Agent) Enroll(ctx context.Context, ticketFile string) error {
 	if err = a.request(ctx, "enroll", "", protocol.Enroll{Ticket: ticket}, &id, nil); err != nil {
 		return err
 	}
-	if id.ID == "" || len(id.Token) != 43 {
+	if id.ID == "" || len(id.Token) != core.TokenLength {
 		return errors.New("invalid enrollment response")
 	}
 	return core.Save(filepath.Join(a.Config.DataDir, "identity.json"), id)
@@ -87,7 +87,7 @@ func (a *Agent) request(ctx context.Context, route, token string, data, out any,
 		return err
 	}
 	defer response.Body.Close()
-	if response.StatusCode != 200 {
+	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("manager %s returned HTTP %d", route, response.StatusCode)
 	}
 	d := json.NewDecoder(io.LimitReader(response.Body, 2<<20))

@@ -7,6 +7,8 @@ import (
 	"sing-box-control/internal/subscription"
 )
 
+const maxPreviewNodes = 24
+
 type policyOutput struct{ Format, Body string }
 
 func (s *Server) validatePolicy(m Model, raw []byte) error {
@@ -44,11 +46,14 @@ func (s *Server) previewPolicy(m Model, raw []byte) ([]policyOutput, error) {
 		return items[i].Hostname+"\x00"+items[i].Tag+"\x00"+items[i].ID <
 			items[j].Hostname+"\x00"+items[j].Tag+"\x00"+items[j].ID
 	})
-	if len(items) > 24 {
-		items = items[:24]
+	if len(items) > maxPreviewNodes {
+		items = items[:maxPreviewNodes]
 	}
 	if len(items) == 0 {
-		items = []subscription.PublishedNode{{Hostname: "格式校验", Endpoint: subscription.Endpoint{Tag: "example", Protocol: "vless", Server: "node.example", Port: 443, TLS: subscription.TLS{ServerName: "node.example"}, UUID: exampleUUID}}}
+		items = []subscription.PublishedNode{{Hostname: "格式校验", Endpoint: subscription.Endpoint{
+			Tag: "example", Protocol: "vless", Server: "node.example", Port: 443,
+			TLS: subscription.TLS{ServerName: "node.example"}, UUID: exampleUUID,
+		}}}
 	}
 	base := core.URL(s.access.Current().PublicURL, "/rulesets/")
 	outputs := make([]policyOutput, 0, 3)

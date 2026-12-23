@@ -106,16 +106,16 @@ UNION ALL SELECT user_id,'user',sum(rx),sum(tx) FROM user_traffic_daily GROUP BY
 func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 	admin, se, ok := s.authenticated(r)
 	if !ok {
-		http.Error(w, "请重新登录", 401)
+		http.Error(w, "请重新登录", http.StatusUnauthorized)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "无效表单", 400)
+		http.Error(w, "无效表单", http.StatusBadRequest)
 		return
 	}
 	if !same(se.CSRF, r.PostForm.Get("csrf")) {
-		http.Error(w, "请求验证失败", 403)
+		http.Error(w, "请求验证失败", http.StatusForbidden)
 		return
 	}
 	act := r.PostForm.Get("action")
@@ -238,7 +238,7 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 	if act == "node-create" {
 		id = core.UUID()
 		n = Node{ID: id, Name: strings.TrimSpace(form.Get("name"))}
-		if len(n.Name) > 120 {
+		if len(n.Name) > maxNameLength {
 			return "", errors.New("请填写有效的节点名称")
 		}
 	} else if !ok {
@@ -285,7 +285,7 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 		m.log("更新节点运行目标 " + n.DisplayName() + " · " + act)
 	case "node-save":
 		name := strings.TrimSpace(form.Get("name"))
-		if len(name) > 120 {
+		if len(name) > maxNameLength {
 			return "", errors.New("请填写有效的节点名称")
 		}
 		n.Name, n.Drained = name, form.Get("drained") == "on"
@@ -351,7 +351,7 @@ func (s *Server) updateRules(m *Model, form url.Values, act string) (string, err
 
 func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.authenticated(r); !ok {
-		http.Error(w, "请登录", 401)
+		http.Error(w, "请登录", http.StatusUnauthorized)
 		return
 	}
 	state := s.access.active.Load()

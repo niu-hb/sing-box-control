@@ -204,7 +204,14 @@ func (a *Access) generate(t *core.Transport) error {
 		return err
 	}
 	start := time.Now().Add(-certificateClockSkew)
-	tmpl := x509.Certificate{Subject: pkix.Name{CommonName: u.Hostname()}, SerialNumber: serial, NotBefore: start, NotAfter: start.Add(selfSignedValidity), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	tmpl := x509.Certificate{
+		Subject:      pkix.Name{CommonName: u.Hostname()},
+		SerialNumber: serial,
+		NotBefore:    start,
+		NotAfter:     start.Add(selfSignedValidity),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
 	if ip := net.ParseIP(u.Hostname()); ip != nil {
 		tmpl.IPAddresses = []net.IP{ip}
 	} else {

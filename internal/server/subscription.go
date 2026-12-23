@@ -62,18 +62,18 @@ func effectivePolicy(m Model) (subscription.Policy, error) {
 func (s *Server) subscription(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Vary", "User-Agent")
 	token := r.PathValue("token")
-	if len(token) != 43 {
+	if len(token) != core.TokenLength {
 		http.NotFound(w, r)
 		return
 	}
 	if !s.allowAttempt(r, "subscription") {
-		http.Error(w, "rate limited", 429)
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
 		return
 	}
 	m, err := model(s.db)
 	if err != nil {
 		log.Printf("load state: %v", err)
-		http.Error(w, "store unavailable", 503)
+		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	hash := core.Digest(token)
@@ -90,7 +90,7 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeSubscription(w http.ResponseWriter, r *http.Request, m Model, u User) {
 	format := subscription.Format(r)
 	if format == "" {
-		http.Error(w, "unsupported format", 400)
+		http.Error(w, "unsupported format", http.StatusBadRequest)
 		return
 	}
 	items, err := s.publishedEndpoints(m, u)
@@ -98,25 +98,25 @@ func (s *Server) writeSubscription(w http.ResponseWriter, r *http.Request, m Mod
 		log.Printf("subscription endpoint resolution failed: %v", err)
 	}
 	if err != nil {
-		http.Error(w, "subscription unavailable", 503)
+		http.Error(w, "subscription unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	policy, err := effectivePolicy(m)
 	if err != nil {
 		log.Printf("subscription policy unavailable: %v", err)
-		http.Error(w, "subscription unavailable", 503)
+		http.Error(w, "subscription unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	base := core.URL(s.access.Current().PublicURL, "/rulesets/")
 	body, media, err := subscription.Render(format, items, policy, base)
 	if err != nil {
-		http.Error(w, "subscription unavailable", 503)
+		http.Error(w, "subscription unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	usage, err := s.subscriptionUsage(u, time.Now().UTC())
 	if err != nil {
 		log.Printf("subscription usage unavailable: %v", err)
-		http.Error(w, "subscription unavailable", 503)
+		http.Error(w, "subscription unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	usage.writeHeaders(w.Header())

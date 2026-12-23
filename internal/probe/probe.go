@@ -40,7 +40,7 @@ func Run(ctx context.Context, cfg Config) (int, int, error) {
 		return 0, 0, errors.New("provide the diagnostic subscription token with --token-file")
 	}
 	token, err := core.ReadSecret(cfg.TokenFile)
-	if err != nil || len(token) != 43 {
+	if err != nil || len(token) != core.TokenLength {
 		return 0, 0, errors.New("cannot read a valid diagnostic subscription token")
 	}
 	binary, err := exec.LookPath(cfg.SingBox)

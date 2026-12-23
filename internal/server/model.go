@@ -74,8 +74,12 @@ type Rules struct {
 	ProfileTitle string `json:",omitempty"`
 }
 
-const modelVersion = 3
-const auditLimit = 500
+const (
+	modelVersion = 3
+	auditLimit   = 500
+	// maxNameLength applies to users, nodes and groups.
+	maxNameLength = 120
+)
 
 type Model struct {
 	Version       int
@@ -203,7 +207,7 @@ func (s *Server) bootstrap() error {
 	if name == "" || len(m.Users) > 0 {
 		return s.db.Write(modelSQL(m))
 	}
-	if len(name) > 120 {
+	if len(name) > maxNameLength {
 		return errors.New("default user name is too long")
 	}
 	id := core.UUID()

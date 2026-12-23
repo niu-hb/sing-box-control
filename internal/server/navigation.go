@@ -185,18 +185,10 @@ func (s *Server) loadPanelPage(view *pageView) error {
 	return err
 }
 
+// loadTrafficPage fills the overview, node and user pages, which share node state.
 func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 	if view.Page.Path == "users" && (view.Period == "24h" || view.Period == "30d") {
-		user, found := m.Users[view.Selected]
-		if !found || user.Archived != view.ShowArchived {
-			return nil
-		}
-		traffic, err := s.userTraffic(user.ID, view.Period)
-		if err != nil {
-			return err
-		}
-		view.Users = []userView{{User: user, Traffic: traffic}}
-		return nil
+		return s.loadUserTraffic(view, m)
 	}
 	view.Period = ""
 	nodes, users, err := s.totals()
@@ -204,6 +196,41 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 		return err
 	}
 	now := time.Now().UTC()
+	if err := s.loadNodeViews(view, m, nodes, now); err != nil {
+		return err
+	}
+	switch view.Page.Path {
+	case "overview":
+		for _, user := range m.Users {
+			if !user.Archived {
+				view.UserCount++
+			}
+		}
+		return s.loadOverviewTraffic(view, now)
+	case "nodes":
+		if node, found := m.Nodes[view.Selected]; (!found || node.Archived != view.ShowArchived) && len(view.Nodes) > 0 {
+			view.Selected = view.Nodes[0].ID
+		}
+	case "users":
+		return s.loadUserViews(view, m, users, now)
+	}
+	return nil
+}
+
+func (s *Server) loadUserTraffic(view *pageView, m Model) error {
+	user, found := m.Users[view.Selected]
+	if !found || user.Archived != view.ShowArchived {
+		return nil
+	}
+	traffic, err := s.userTraffic(user.ID, view.Period)
+	if err != nil {
+		return err
+	}
+	view.Users = []userView{{User: user, Traffic: traffic}}
+	return nil
+}
+
+func (s *Server) loadNodeViews(view *pageView, m Model, totals map[string][2]uint64, now time.Time) error {
 	var snapshot probeSnapshot
 	probeEnabled := view.Page.Path == "nodes" && s.config.ProbeUserID != ""
 	var targets map[string]subscription.Endpoint
@@ -235,7 +262,7 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 		if item.Online {
 			view.Online++
 		}
-		item.RX, item.TX = nodes[node.ID][0], nodes[node.ID][1]
+		item.RX, item.TX = totals[node.ID][0], totals[node.ID][1]
 		item.GroupName = m.Groups[node.Group].Name
 		if view.Page.Path == "nodes" {
 			populateProbeView(&item, probeEnabled, targets, snapshot, now)
@@ -243,57 +270,47 @@ func (s *Server) loadTrafficPage(view *pageView, m Model) error {
 		view.Nodes = append(view.Nodes, item)
 	}
 	sort.Slice(view.Nodes, func(i, j int) bool { return view.Nodes[i].DisplayName() < view.Nodes[j].DisplayName() })
+	return nil
+}
 
-	switch view.Page.Path {
-	case "overview":
-		for _, user := range m.Users {
-			if !user.Archived {
-				view.UserCount++
-			}
+func (s *Server) loadUserViews(view *pageView, m Model, totals map[string][2]uint64, now time.Time) error {
+	view.QuotaDefaultStart = now.Format(quotaStartForm)
+	view.QuotaDefaultEnd = fixedPeriodEnd(now, 1).Format(quotaStartForm)
+	view.DefaultQuotaLabel = (quotaPeriod{Quota: s.periodQuota(trafficPlan{})}).QuotaLabel()
+	view.DefaultQuotaBytes = s.config.SubscriptionQuotaBytes
+	for _, user := range m.Users {
+		if user.Archived != view.ShowArchived {
+			continue
 		}
-		return s.loadOverviewTraffic(view, time.Now().UTC())
-	case "nodes":
-		if node, found := m.Nodes[view.Selected]; (!found || node.Archived != view.ShowArchived) && len(view.Nodes) > 0 {
-			view.Selected = view.Nodes[0].ID
+		view.Users = append(view.Users, s.userPageView(m, user, totals[user.ID]))
+	}
+	sort.Slice(view.Users, func(i, j int) bool { return view.Users[i].Name < view.Users[j].Name })
+	if user, found := m.Users[view.Selected]; (!found || user.Archived != view.ShowArchived) && len(view.Users) > 0 {
+		view.Selected = view.Users[0].ID
+	}
+	for i := range view.Users {
+		item := &view.Users[i]
+		if item.ID != view.Selected {
+			continue
 		}
-	case "users":
-		view.QuotaDefaultStart = now.Format(quotaStartForm)
-		view.QuotaDefaultEnd = fixedPeriodEnd(now, 1).Format(quotaStartForm)
-		view.DefaultQuotaLabel = (quotaPeriod{Quota: s.periodQuota(trafficPlan{})}).QuotaLabel()
-		view.DefaultQuotaBytes = s.config.SubscriptionQuotaBytes
-		for _, user := range m.Users {
-			if user.Archived != view.ShowArchived {
-				continue
-			}
-			view.Users = append(view.Users, s.userPageView(m, user, users[user.ID]))
-		}
-		sort.Slice(view.Users, func(i, j int) bool { return view.Users[i].Name < view.Users[j].Name })
-		if user, found := m.Users[view.Selected]; (!found || user.Archived != view.ShowArchived) && len(view.Users) > 0 {
-			view.Selected = view.Users[0].ID
-		}
-		for i := range view.Users {
-			item := &view.Users[i]
-			if item.ID != view.Selected {
-				continue
-			}
-			query := fmt.Sprintf("SELECT %s FROM user_quota_periods WHERE user_id=%s ORDER BY start_at DESC LIMIT %d;",
-				quotaColumns, core.Quote(item.ID), displayedQuotaPeriods)
-			if err = s.db.Query(query, &item.QuotaPeriods); err != nil {
-				return err
-			}
-			if item.SubscriptionCiphertext != "" {
-				item.SubscriptionURL, err = s.subscriptionURL(item.User)
-				if err != nil {
-					return err
-				}
-			}
-		}
-		if view.UserHistory, err = s.recentVersions(userHistoryBucket); err != nil {
+		query := fmt.Sprintf("SELECT %s FROM user_quota_periods WHERE user_id=%s ORDER BY start_at DESC LIMIT %d;",
+			quotaColumns, core.Quote(item.ID), displayedQuotaPeriods)
+		if err := s.db.Query(query, &item.QuotaPeriods); err != nil {
 			return err
 		}
-		if view.CompareRevision != "" && !view.ShowArchived {
-			view.Comparison, err = s.compareUsers(m, view.CompareRevision)
+		if item.SubscriptionCiphertext != "" {
+			var err error
+			if item.SubscriptionURL, err = s.subscriptionURL(item.User); err != nil {
+				return err
+			}
 		}
+	}
+	var err error
+	if view.UserHistory, err = s.recentVersions(userHistoryBucket); err != nil {
+		return err
+	}
+	if view.CompareRevision != "" && !view.ShowArchived {
+		view.Comparison, err = s.compareUsers(m, view.CompareRevision)
 	}
 	return err
 }

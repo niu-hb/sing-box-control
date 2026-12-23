@@ -62,7 +62,12 @@ const (
 	loginSharedInterval = 100 * time.Millisecond
 )
 
-const reportRetentionDays = 7
+const (
+	reportRetentionDays = 7
+	tidyInterval        = 6 * time.Hour
+	maxSessions         = 1000
+	maxTrackedAttempts  = 10000
+)
 
 type session struct {
 	Feedback        map[string]panelFeedback
@@ -83,7 +88,10 @@ type Server struct {
 }
 
 func New(config core.ServerConfig, db core.Store) (*Server, error) {
-	if config.SessionMinutes < 1 || config.SessionMinutes > 1440 || config.TicketMinutes < 1 || config.TicketMinutes > 1440 || config.HeartbeatMisses < 1 || config.HeartbeatMisses > 20 || config.TrafficRetentionDays < 1 || config.TrafficRetentionDays > 3650 {
+	if config.SessionMinutes < 1 || config.SessionMinutes > 1440 ||
+		config.TicketMinutes < 1 || config.TicketMinutes > 1440 ||
+		config.HeartbeatMisses < 1 || config.HeartbeatMisses > 20 ||
+		config.TrafficRetentionDays < 1 || config.TrafficRetentionDays > 3650 {
 		return nil, errors.New("invalid server timing or retention settings")
 	}
 	if err := CheckInitialized(db); err != nil {
@@ -98,7 +106,7 @@ func New(config core.ServerConfig, db core.Store) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) != 43 {
+	if len(data) != core.TokenLength {
 		return nil, errors.New("invalid users key")
 	}
 	s := &Server{config: config, db: db, encryptionKey: string(data),
@@ -234,7 +242,7 @@ func (s *Server) allowAttempt(r *http.Request, kind string) bool {
 		}
 	}
 	key := kind + ":" + s.clientAddress(r)
-	if len(s.attempts) >= 10000 || now.Before(s.attempts[key]) || now.Before(s.attempts[kind]) {
+	if len(s.attempts) >= maxTrackedAttempts || now.Before(s.attempts[key]) || now.Before(s.attempts[kind]) {
 		return false
 	}
 	client, shared := clientAttemptInterval, sharedAttemptInterval
@@ -269,16 +277,16 @@ func (s *Server) authenticated(r *http.Request) (Administrator, session, bool) {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAttempt(r, loginAttempt) {
-		http.Error(w, "请求过于频繁", 429)
+		http.Error(w, "请求过于频繁", http.StatusTooManyRequests)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "无效表单", 400)
+		http.Error(w, "无效表单", http.StatusBadRequest)
 		return
 	}
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		http.Error(w, "跨站请求", 403)
+		http.Error(w, "跨站请求", http.StatusForbidden)
 		return
 	}
 	var a Administrator
@@ -287,13 +295,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			log.Printf("login: %v", err)
 		}
-		http.Error(w, "服务暂不可用", 503)
+		http.Error(w, "服务暂不可用", http.StatusServiceUnavailable)
 		return
 	}
 	valid := core.VerifyPassword(a.Hash, r.PostForm.Get("password"))
 	if !valid || !same(a.Username, r.PostForm.Get("username")) {
 		s.recordLogin(r, false)
-		http.Error(w, "账号或密码错误", 401)
+		http.Error(w, "账号或密码错误", http.StatusUnauthorized)
 		return
 	}
 	key := core.Token()
@@ -304,9 +312,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			delete(s.sessions, k)
 		}
 	}
-	if len(s.sessions) >= 1000 {
+	if len(s.sessions) >= maxSessions {
 		s.mu.Unlock()
-		http.Error(w, "会话过多", 503)
+		http.Error(w, "会话过多", http.StatusServiceUnavailable)
 		return
 	}
 	s.sessions[core.Digest(key)] = session{CSRF: core.Token(), AdminHash: core.Digest(a.Hash), Expires: expiry}
@@ -343,19 +351,32 @@ func (s *Server) tidyReports(now time.Time) error {
 
 func reportMarker(at time.Time) string { return `"` + at.UTC().Format(stampKey) + `"` }
 
+func (s *Server) tidyTraffic(now time.Time) error {
+	payloads := now.AddDate(0, 0, -s.config.TrafficRetentionDays).Format(stampKey)
+	history := now.AddDate(0, 0, -core.TrafficHistoryDays)
+	day, hour := core.Quote(history.Format(time.DateOnly)), core.Quote(history.Format(core.TrafficHourLayout))
+
+	var sql strings.Builder
+	sql.WriteString("DELETE FROM records WHERE bucket='traffic' AND key<" + core.Quote(payloads) + ";\n")
+	for _, table := range []string{"traffic_daily", "user_traffic_daily", "proxy_traffic_daily"} {
+		sql.WriteString("DELETE FROM " + table + " WHERE day<" + day + ";\n")
+	}
+	for _, table := range []string{"user_traffic_hourly", "node_traffic_hourly"} {
+		sql.WriteString("DELETE FROM " + table + " WHERE hour<" + hour + ";\n")
+	}
+	sql.WriteString("DELETE FROM net_traffic_snapshots WHERE period<" + day + ";\n")
+	return s.db.Write(sql.String())
+}
+
 func (s *Server) tidy(ctx context.Context) {
 	for {
-		before := time.Now().UTC().AddDate(0, 0, -s.config.TrafficRetentionDays).Format(stampKey)
-		keepSince := time.Now().UTC().AddDate(0, 0, -core.TrafficHistoryDays)
-		hourBefore := core.Quote(keepSince.Format(core.TrafficHourLayout))
-		dayBefore := core.Quote(keepSince.Format(time.DateOnly))
-		if err := s.db.Write("DELETE FROM records WHERE bucket='traffic' AND key<" + core.Quote(before) + "; DELETE FROM traffic_daily WHERE day<" + dayBefore + "; DELETE FROM user_traffic_daily WHERE day<" + dayBefore + "; DELETE FROM proxy_traffic_daily WHERE day<" + dayBefore + "; DELETE FROM user_traffic_hourly WHERE hour<" + hourBefore + "; DELETE FROM node_traffic_hourly WHERE hour<" + hourBefore + "; DELETE FROM net_traffic_snapshots WHERE period<" + dayBefore + " COLLATE BINARY;"); err != nil {
+		if err := s.tidyTraffic(time.Now().UTC()); err != nil {
 			log.Printf("traffic retention failed: %v", err)
 		}
 		if err := s.tidyReports(time.Now().UTC()); err != nil {
 			log.Printf("report retention failed: %v", err)
 		}
-		if !core.Wait(ctx, 6*time.Hour) {
+		if !core.Wait(ctx, tidyInterval) {
 			return
 		}
 	}
@@ -363,7 +384,7 @@ func (s *Server) tidy(ctx context.Context) {
 
 func bearer(r *http.Request) string {
 	value := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if len(value) != 43 {
+	if len(value) != core.TokenLength {
 		return ""
 	}
 	return value

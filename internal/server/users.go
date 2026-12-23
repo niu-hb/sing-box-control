@@ -112,7 +112,7 @@ func (s *Server) updateUser(m *Model, id string, form url.Values, act string, no
 
 func saveUser(m Model, u *User, form url.Values, now time.Time) error {
 	name := strings.TrimSpace(form.Get("name"))
-	if name == "" || len(name) > 120 {
+	if name == "" || len(name) > maxNameLength {
 		return errors.New("请填写有效的用户名称")
 	}
 	if form.Has("traffic_mode") {

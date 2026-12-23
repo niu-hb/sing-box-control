@@ -33,7 +33,7 @@ func (s *Server) probeUser(w http.ResponseWriter, r *http.Request, m Model) (Use
 	}
 	u, found := m.Users[s.config.ProbeUserID]
 	token := bearer(r)
-	if !found || !u.proxyAllowed() || len(token) != 43 || !same(core.Digest(token), u.SubscriptionHash) {
+	if !found || !u.proxyAllowed() || len(token) != core.TokenLength || !same(core.Digest(token), u.SubscriptionHash) {
 		http.Error(w, "invalid or inactive diagnostic credential", http.StatusUnauthorized)
 		return User{}, false
 	}

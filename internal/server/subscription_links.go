@@ -20,7 +20,7 @@ func (s *Server) importSubscription(u User, value string) (string, error) {
 	if link, err := url.ParseRequestURI(raw); err == nil && link.IsAbs() {
 		raw = path.Base(link.Path)
 	}
-	if len(raw) != 43 || !same(core.Digest(raw), u.SubscriptionHash) {
+	if len(raw) != core.TokenLength || !same(core.Digest(raw), u.SubscriptionHash) {
 		return "", errors.New("链接与此用户当前有效令牌不匹配")
 	}
 	return s.sealCredential(raw)
