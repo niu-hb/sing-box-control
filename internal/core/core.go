@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-var Version = "v0.5.10"
+var Version = "v0.5.11"
 
 // TokenLength is the size of every value returned by Token.
 const TokenLength = 43
