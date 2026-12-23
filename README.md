@@ -91,7 +91,7 @@ sudo sbc-agent restore --input /root/node.sbc --destination /root/node-restore
 
 恢复输出到全新目录。`configuration.json` 是原服务配置，`control.db` 是对应服务的状态库。附加文件在 `files/` 下，`included-files.json` 记录包内路径对应的原路径。迁机时按清单将文件部署到目标路径，给 Agent、Core 或 Control 分别设置原服务需要的属主与访问权限，再运行相应的 `check` 命令。接管原节点身份前先停止旧节点。默认安装的管理端备份由 `sbc-control` 账户执行，输出目录和附加文件需要对该账户分别可写和可读。
 
-恢复较早的 Control 备份后，Control 会继续接收流量上报。如果运行中的 Core 授权版本高于管理端目标，或者版本相同但新版 Agent 上报的授权摘要不同，Control 会让该节点短暂停止 Core 后按恢复出的授权重新启动。重同步期间该节点会暂时从订阅中移除，原有代理连接会断开。
+恢复较早的 Control 备份后，Control 会继续接收流量上报。如果运行中的 Core 授权版本高于管理端目标，或者版本相同但 Agent 上报的授权摘要不同，Control 会让该节点短暂停止 Core 后按恢复出的授权重新启动。重同步期间该节点会暂时从订阅中移除，原有代理连接会断开。
 
 ## 公网入口拨测
 
@@ -103,7 +103,7 @@ sudo sbc-agent restore --input /root/node.sbc --destination /root/node-restore
 sbc-control probe --manager-url https://control.example --token-file /path/to/probe-token
 ```
 
-拨测会使用订阅相同的入口参数，通过代理向 Control 发起 HTTPS 请求。节点详情显示每个协议入口的结果和耗时，超过 15 分钟的结果标为过期。拨测失败不会修改节点在线状态或订阅发布策略。升级时先更新 Control，再更新 Agent，新的 Agent 会上报精确的积压统计。
+拨测会使用订阅相同的入口参数，通过代理向 Control 发起 HTTPS 请求。节点详情显示每个协议入口的结果和耗时，超过 15 分钟的结果标为过期。拨测失败不会修改节点在线状态或订阅发布策略。升级时先更新 Control，再更新所有节点，未更新的节点会暂时无法上报。
 
 ## 构建
 

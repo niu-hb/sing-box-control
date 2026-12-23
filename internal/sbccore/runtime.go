@@ -75,7 +75,7 @@ func (r *Runtime) Status() protocol.CoreStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return protocol.CoreStatus{Generation: r.generation, Version: r.version, Revision: r.revision, Digest: r.digest,
-		Inbounds: maps.Clone(r.inbounds), Ports: maps.Clone(r.ports), Users: slices.Clone(r.users), Connections: len(r.sessions)}
+		Inbounds: maps.Clone(r.inbounds), Ports: maps.Clone(r.ports), Users: slices.Clone(r.users)}
 }
 
 func credentialKey(kind, value string) (string, bool) {

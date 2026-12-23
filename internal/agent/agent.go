@@ -52,7 +52,7 @@ func (a *Agent) Enroll(ctx context.Context, ticketFile string) error {
 		return err
 	}
 	var id protocol.Identity
-	if err = a.request(ctx, "enroll", "", protocol.Enroll{Ticket: ticket}, &id, nil); err != nil {
+	if err = a.request(ctx, "enroll", "", protocol.Enroll{Ticket: ticket}, &id); err != nil {
 		return err
 	}
 	if id.ID == "" || len(id.Token) != core.TokenLength {
@@ -61,7 +61,7 @@ func (a *Agent) Enroll(ctx context.Context, ticketFile string) error {
 	return core.Save(filepath.Join(a.Config.DataDir, "identity.json"), id)
 }
 
-func (a *Agent) request(ctx context.Context, route, token string, data, out any, authorization *protocol.AuthorizationStatus) error {
+func (a *Agent) request(ctx context.Context, route, token string, data, out any) error {
 	body, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -73,14 +73,6 @@ func (a *Agent) request(ctx context.Context, route, token string, data, out any,
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	if authorization != nil {
-		// A header keeps the strict JSON report schema compatible with older Control versions.
-		value, err := json.Marshal(authorization)
-		if err != nil {
-			return err
-		}
-		req.Header.Set(protocol.AuthorizationStatusHeader, string(value))
 	}
 	response, err := a.client.Do(req)
 	if err != nil {
@@ -152,6 +144,8 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 	req := protocol.Report{Status: status, Interval: a.Config.ReportInterval}
 	req.Status.Version = core.Version
 	appliedDigest := a.managedReport(ctx, ctl, &req)
+	req.Authorization = ctl.Authorization
+	req.Authorization.AppliedDigest = appliedDigest
 	keys := map[string]string{}
 	payloadSize := 0
 	for _, row := range rows {
@@ -178,7 +172,7 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 		" THEN substr(key,1,instr(key,'/')-1) END),'') Oldest FROM records WHERE bucket='outbox';", &queue); err != nil {
 		return false, err
 	}
-	req.Status.Pending, req.Status.PendingExact = queue[0].Count, true
+	req.Status.Pending = queue[0].Count
 	if queue[0].Oldest != "" {
 		req.Status.OldestUnsent, err = time.Parse(time.RFC3339Nano, queue[0].Oldest)
 		if err != nil {
@@ -186,9 +180,7 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 		}
 	}
 	var response protocol.Sync
-	authorization := ctl.Authorization
-	authorization.AppliedDigest = appliedDigest
-	if err = a.request(ctx, "sync", id.Token, req, &response, &authorization); err != nil {
+	if err = a.request(ctx, "sync", id.Token, req, &response); err != nil {
 		return false, err
 	}
 	var ops strings.Builder

@@ -3,7 +3,6 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -18,7 +17,7 @@ import (
 
 var idPattern = regexp.MustCompile(`^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$`)
 
-const maxAuthorizationStatusHeaderBytes = 384
+const maxFailureReasonLength = 64
 
 const (
 	maxTrafficDelta = 1 << 50
@@ -105,7 +104,7 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 			m.log("节点凭证完成轮换 " + n.DisplayName())
 		}
 		n.Heartbeat, n.Interval, n.Status = now, req.Interval, req.Status
-		n.Authorization = readAuthorizationStatus(r)
+		n.Authorization = checkedAuthorization(req.Authorization)
 		n.ReportIP = s.clientAddress(r)
 		n.OldestBatch = oldestBatch(req.Batches, now)
 		if n.DesiredRevision == 0 {
@@ -151,16 +150,14 @@ func oldestBatch(batches []protocol.Batch, now time.Time) time.Time {
 	return oldest
 }
 
-func readAuthorizationStatus(r *http.Request) protocol.AuthorizationStatus {
-	var status protocol.AuthorizationStatus
-	value := r.Header.Get(protocol.AuthorizationStatusHeader)
-	if len(value) > maxAuthorizationStatusHeaderBytes || json.Unmarshal([]byte(value), &status) != nil {
-		return protocol.AuthorizationStatus{}
-	}
+// checkedAuthorization drops malformed values, which only affect diagnostics and resyncing.
+func checkedAuthorization(status protocol.AuthorizationStatus) protocol.AuthorizationStatus {
+	status.AppliedDigest = strings.ToLower(status.AppliedDigest)
 	if decoded, err := hex.DecodeString(status.AppliedDigest); err != nil || len(decoded) != sha256.Size {
 		status.AppliedDigest = ""
-	} else {
-		status.AppliedDigest = strings.ToLower(status.AppliedDigest)
+	}
+	if len(status.FailureReason) > maxFailureReasonLength {
+		status.FailureReason = ""
 	}
 	return status
 }
@@ -194,7 +191,7 @@ func validReport(r protocol.Report) bool {
 		}
 	}
 	if r.Interval < 1 || r.Interval > 3600 || len(r.Batches) > protocol.MaxBatches ||
-		r.Status.Pending < 0 || (r.Status.PendingExact && r.Status.Pending < len(r.Batches)) {
+		r.Status.Pending < len(r.Batches) {
 		return false
 	}
 	for _, b := range r.Batches {
@@ -220,8 +217,8 @@ func batchProblem(b protocol.Batch) string {
 		switch t.Source {
 		case "net", "proxy":
 		case "user":
-			if !idPattern.MatchString(t.Subject) || t.Cycle < 0 {
-				return "用户或周期标识无效"
+			if !idPattern.MatchString(t.Subject) {
+				return "用户标识无效"
 			}
 		case "vnstat":
 			if !validVnstatPeriod(t.Period) {
@@ -400,22 +397,18 @@ WHERE EXISTS(SELECT 1 FROM accepted) AND r.bucket='traffic' AND r.key=%[3]s
   AND json_extract(j.value,'$.Source') IN ('user','net','proxy')
 ON CONFLICT(node,source,subject,hour) DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx;
 WITH usage AS (
- SELECT json_extract(j.value,'$.Subject') id, COALESCE(json_extract(j.value,'$.Cycle'),0) cycle,
+ SELECT json_extract(j.value,'$.Subject') id,
         sum(json_extract(j.value,'$.RX')) rx, sum(json_extract(j.value,'$.TX')) tx
  FROM records r,json_each(r.value,'$.Traffic') j
  WHERE EXISTS(SELECT 1 FROM accepted) AND r.bucket='traffic' AND r.key=%[3]s
    AND json_extract(j.value,'$.Source')='user'
- GROUP BY id,cycle
-), rated AS (
- SELECT usage.*,CASE WHEN cycle>0 THEN cycle ELSE
-  (SELECT start_at FROM user_quota_periods p WHERE p.user_id=usage.id
-   AND p.start_at<=%[5]d AND (p.end_at IS NULL OR p.end_at>%[5]d) ORDER BY start_at DESC LIMIT 1)
- END start_at
+ GROUP BY id
+), amounts AS (
+ SELECT usage.*,(SELECT start_at FROM user_quota_periods p WHERE p.user_id=usage.id
+   AND p.start_at<=%[5]d AND (p.end_at IS NULL OR p.end_at>%[5]d) ORDER BY start_at DESC LIMIT 1) start_at
  FROM usage WHERE NOT EXISTS (
   SELECT 1 FROM user_quota_gaps g WHERE g.user_id=usage.id AND g.start_at<=%[5]d AND g.end_at>%[5]d
  )
-), amounts AS (
- SELECT id,start_at,sum(rx) rx,sum(tx) tx FROM rated GROUP BY id,start_at
 )
 UPDATE user_quota_periods AS p SET rx=p.rx+amounts.rx,tx=p.tx+amounts.tx,
  exceeded_at=COALESCE(p.exceeded_at, CASE WHEN p.quota<>'0' AND

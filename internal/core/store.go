@@ -86,7 +86,10 @@ CREATE TABLE IF NOT EXISTS net_traffic_snapshots (
 CREATE INDEX IF NOT EXISTS net_traffic_snapshots_by_period ON net_traffic_snapshots(period);
 DROP TABLE IF EXISTS traffic_gaps_daily;
 DROP TABLE IF EXISTS net_latest;
-DROP TABLE IF EXISTS user_quota_traffic;`)
+DROP TABLE IF EXISTS user_quota_traffic;
+DELETE FROM records WHERE bucket='settings' AND key IN ('hourly-traffic-v1','node-hours-v1','traffic-gaps-v1',
+ 'quota-traffic-v1','proxy-traffic-v1','rolling-monthly-quota-v1');
+DELETE FROM records WHERE bucket='local' AND key='local-hours-v1';`)
 	return s, err
 }
 

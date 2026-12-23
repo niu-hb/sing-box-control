@@ -23,8 +23,6 @@ type Identity struct {
 type Traffic struct {
 	Source, Subject, Period string
 	RX, TX                  uint64
-	Gap                     bool
-	Cycle                   int64 `json:",omitempty"`
 }
 type Batch struct {
 	ID      string
@@ -35,17 +33,15 @@ type Status struct {
 	Hostname string
 	IPs      []string
 
-	StatsUsers                                      []string
-	LastStatsAt                                     time.Time
-	SampleInterval                                  int
-	Name, Version, SingBox, Stats, Interface, Apply string
-	CoreVersion                                     string
-	CorePorts                                       map[string]uint16
-	Connections                                     int
-	Pending                                         int
-	OldestUnsent                                    time.Time `json:",omitzero"`
-	PendingExact                                    bool      `json:",omitempty"`
-	SampledAt                                       time.Time
+	StatsUsers                  []string
+	LastStatsAt                 time.Time
+	SampleInterval              int
+	Name, Version, Stats, Apply string
+	CoreVersion                 string
+	CorePorts                   map[string]uint16
+	Pending                     int
+	OldestUnsent                time.Time `json:",omitzero"`
+	SampledAt                   time.Time
 }
 type Report struct {
 	CoreRunning     bool
@@ -55,9 +51,8 @@ type Report struct {
 	Interval        int
 	Applied         uint64
 	Batches         []Batch
+	Authorization   AuthorizationStatus
 }
-
-const AuthorizationStatusHeader = "SBC-Authorization-Status"
 
 type AuthorizationStatus struct {
 	AppliedDigest       string               `json:",omitempty"`
@@ -120,14 +115,13 @@ type CoreCounterAck struct {
 }
 
 type CoreStatus struct {
-	Generation  string
-	Version     string
-	Revision    uint64
-	Digest      string
-	Inbounds    map[string]string
-	Ports       map[string]uint16
-	Users       []string
-	Connections int
+	Generation string
+	Version    string
+	Revision   uint64
+	Digest     string
+	Inbounds   map[string]string
+	Ports      map[string]uint16
+	Users      []string
 }
 
 func UserDigest(users []User) string {

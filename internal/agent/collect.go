@@ -34,7 +34,7 @@ func (a *Agent) collect(ctx context.Context) error {
 	a.sampleMu.Lock()
 	defer a.sampleMu.Unlock()
 	now := time.Now().UTC()
-	st := protocol.Status{Name: a.Config.Name, Version: core.Version, Interface: a.Config.Interface, SampleInterval: a.Config.SampleInterval}
+	st := protocol.Status{Name: a.Config.Name, Version: core.Version, SampleInterval: a.Config.SampleInterval}
 	st.Hostname, _ = os.Hostname()
 	if st.Name == "" {
 		st.Name = st.Hostname
@@ -58,8 +58,6 @@ func (a *Agent) collect(ctx context.Context) error {
 		if source != "" {
 			current.Network, current.NetworkSource = netValue, source
 			traffic = append(traffic, netTraffic...)
-		} else {
-			traffic = append(traffic, protocol.Traffic{Source: "net", Subject: a.Config.Interface, Gap: true})
 		}
 	}
 	samples, counterAck, statsErr := a.collectCore(ctx, old, &current, &st)
@@ -105,8 +103,9 @@ func localHourlySQL(now time.Time, samples []protocol.Traffic) string {
 	return sql.String()
 }
 
-func delta(old, new counter, reset bool) (counter, bool) {
-	if reset || old.RX > new.RX || old.TX > new.TX {
+// delta also reports whether the counters restarted since the old reading.
+func delta(old, new counter) (counter, bool) {
+	if old.RX > new.RX || old.TX > new.TX {
 		return counter{}, true
 	}
 	return counter{new.RX - old.RX, new.TX - old.TX}, false
@@ -147,8 +146,11 @@ func (a *Agent) network(ctx context.Context, old checkpoint, current *checkpoint
 		return nil, counter{}, ""
 	}
 	value := counter{rx, tx}
-	change, gap := delta(old.Network, value, old.Boot != current.Boot || old.NetworkSource != "linux" || old.NetworkInterface != name)
-	return []protocol.Traffic{{Source: "net", Subject: name, RX: change.RX, TX: change.TX, Gap: gap}}, value, "linux"
+	var change counter
+	if old.Boot == current.Boot && old.NetworkSource == "linux" && old.NetworkInterface == name {
+		change, _ = delta(old.Network, value)
+	}
+	return []protocol.Traffic{{Source: "net", Subject: name, RX: change.RX, TX: change.TX}}, value, "linux"
 }
 
 func readCounter(path string) (uint64, error) {

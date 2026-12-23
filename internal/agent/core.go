@@ -117,7 +117,7 @@ func (a *Agent) stopCore(ctx context.Context) error {
 func (a *Agent) collectCore(ctx context.Context, old checkpoint, current *checkpoint, status *protocol.Status) ([]protocol.Traffic, protocol.CoreCounterAck, error) {
 	sample, err := a.coreStatus(ctx)
 	if errors.Is(err, errCoreUnavailable) {
-		status.Stats, status.SingBox = "节点未上线", "已停止或不可达"
+		status.Stats = "节点未上线"
 		return nil, protocol.CoreCounterAck{}, nil
 	}
 	var counters []protocol.CoreCounter
@@ -126,10 +126,9 @@ func (a *Agent) collectCore(ctx context.Context, old checkpoint, current *checkp
 	}
 	if err != nil {
 		status.Stats = "采集异常"
-		return []protocol.Traffic{{Source: "proxy", Gap: true}}, protocol.CoreCounterAck{}, err
+		return nil, protocol.CoreCounterAck{}, err
 	}
-	status.Stats, status.SingBox = "已采集", "运行中"
-	status.Connections, status.StatsUsers = sample.Connections, sample.Users
+	status.Stats, status.StatsUsers = "已采集", sample.Users
 	status.LastStatsAt = time.Now().UTC()
 	current.CoreGeneration = sample.Generation
 	current.CoreCounters = make(map[string]counter, len(counters))
@@ -140,17 +139,16 @@ func (a *Agent) collectCore(ctx context.Context, old checkpoint, current *checkp
 		key := strconv.FormatUint(user.ID, 10)
 		next := counter{RX: user.RX, TX: user.TX}
 		previous := old.CoreCounters[key]
-		change, gap := delta(previous, next, false)
-		if reset || gap {
+		change, restarted := delta(previous, next)
+		if reset || restarted {
 			change = next
-			gap = old.CoreGeneration != ""
 		}
 		current.CoreCounters[key] = next
 		if user.Retired {
 			ack.Counters = append(ack.Counters, user)
 		}
-		if change != (counter{}) || gap {
-			traffic = append(traffic, protocol.Traffic{Source: "user", Subject: user.User, RX: change.RX, TX: change.TX, Gap: gap})
+		if change != (counter{}) {
+			traffic = append(traffic, protocol.Traffic{Source: "user", Subject: user.User, RX: change.RX, TX: change.TX})
 		}
 	}
 	return traffic, ack, nil
