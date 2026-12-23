@@ -12,7 +12,7 @@ cd sing-box-control-linux-amd64
 sudo bash install.sh
 ```
 
-终端菜单可以选管理端、代理节点或同机部署。同机部署会先安装 Control，再安装 Agent 和 Core，节点注册票据可从刚安装的管理面板获取，也可留空稍后注册。安装器使用同目录文件校验并安装。节点需要 systemd 和 polkit，首次安装节点请准备自己的 sing-box JSON 配置。安装使用带 `sudo` 的运维账户，服务账户由脚本创建。
+终端菜单可以选管理端、代理节点、同机部署或仅安装 Core。同机部署会先安装 Control，再安装 Agent 和 Core，节点注册票据可从刚安装的管理面板获取，也可留空稍后注册。安装器使用同目录文件校验并安装。节点需要 systemd 和 polkit，首次安装节点请准备自己的 sing-box JSON 配置。安装使用带 `sudo` 的运维账户，服务账户由脚本创建。
 
 下载新包后，可在菜单选择「升级已安装角色」，也可运行 `sudo bash install.sh upgrade` 自动识别角色。升级使用包内版本和现有服务配置。同机升级按 Control、Agent/Core 的顺序执行。
 
@@ -25,6 +25,21 @@ sudo bash install.sh
 | Core | `sbc-core` | `sbc-core.service` | `sbc-core` |
 
 命令入口位于 `/usr/local/bin/`，指向 `/usr/local/lib/sing-box-control/` 中的同名程序。
+
+### 三种部署组合
+
+| 组合 | 安装方式 | 用户来源 | 流量统计 |
+| --- | --- | --- | --- |
+| 仅 Core | `install.sh core` | `core.json` 中各入站的 `users` | 无 |
+| Core + Agent | `install.sh agent`，不填管理端地址 | `core.json` 中各入站的 `users` | 在本机统计，用 `sudo sbc-agent status` 查看本月用量 |
+| Core + Agent + Control | `install.sh agent`，填写管理端地址 | 由 Control 下发 | 上报到 Control 汇总 |
+
+```bash
+sudo bash install.sh core --core-config /path/to/local-core.json
+sudo bash install.sh agent --core-config /path/to/local-core.json --interface eth0
+```
+
+后续接入 Control 时，在 `/etc/sing-box-control/agent.json` 填写 `manager_url`，使用私有证书时再填写 `ca_file`，然后执行 `sudo sbc-agent enroll` 并重启 `sbc-agent.service`。只装了 Core 的机器先用 `agent` 角色安装一次。接入前的本机流量不会上报。
 
 ### 命令行安装
 
@@ -41,7 +56,7 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 
 以上地址为文档示例。面板创建节点后签发一次性票据，安装节点时通过标准输入提供。使用受系统信任的公开 CA 时，可省略 `--ca-file`。使用外部反向代理终止 TLS 时，Control 可在回环地址监听 HTTP，公开地址仍填 HTTPS，并在配置中将该代理地址加入 `trusted_proxies`。代理应覆盖 `X-Forwarded-Proto`，并将客户端地址写入 `X-Forwarded-For`，Control 据此按真实客户端限流并显示节点来源 IP。例如 nginx 使用 `proxy_set_header X-Forwarded-For $remote_addr;`。未写入时所有客户端共用代理地址的限流额度。
 
-`--core-config` 提供本机维护的 sing-box JSON。可启用 VLESS 和 Hysteria2，一个节点可配置多个入站。为每个入站设置稳定 `tag`，使面板发布入口与运行入站对应。证书、私钥和其他文件使用绝对路径，由 `sbc-core` 账户授权读取。用户凭据统一从 Control 下发。VLESS 可用本机 `users` 的首项指定入站统一的 `flow`，这些本机用户本身不会被授权。REALITY 入站在没有本机 `users` 时使用 `xtls-rprx-vision`。节点安装结束后，Agent 在成功同步并取得授权时启动 Core。
+`--core-config` 提供本机维护的 sing-box JSON。可启用 VLESS 和 Hysteria2，一个节点可配置多个入站。为每个入站设置稳定 `tag`，使面板发布入口与运行入站对应。证书、私钥和其他文件使用绝对路径，由 `sbc-core` 账户授权读取。接入 Control 后，用户凭据统一由 Control 下发。VLESS 可用本机 `users` 的首项指定入站统一的 `flow`，收到首次授权前，这些本机用户可以直接使用代理，收到后失效。Core 重启到 Agent 重新下发授权之间也会短暂生效，不需要时请勿配置。REALITY 入站在没有本机 `users` 时使用 `xtls-rprx-vision`。Core 随系统启动，Agent 同步成功后下发授权。
 
 在 Control 的 `server.json` 中可将 `subscription_endpoints_file` 指向仅运维人员和 `sbc-control` 可读的 JSON 文件。以面板显示的节点 ID 为键，填写该节点的订阅入口列表。重启 Control 后应用。指定节点的列表会替换其原有入口，空列表清除该节点的入口，未列出的节点沿用现有发布配置。
 
@@ -64,7 +79,7 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 
 - Control 按 UTC 管理配额。固定周期在每月 1 日 00:00 刷新，周期性配额从所选开始时间按月滚动，短月按月末刷新。一次性配额可设置开始和结束时间，永不过期没有结束时间。总量 `0` 表示不限量。达到限额、到期且未续期、手动停用或删除时，Control 经 Agent 下发撤权，Core 断开目标用户的连接。自动续期时，接入权限未变的用户继续使用现有连接。Core 按用户提供累计字节数，Agent 上报增量，Control 按采样结束时间归属周期。
 - 关机只停止节点代理 Core，Agent 保持运行。节点下线或关机后自动从订阅剔除。重新上线且已发布的入口会重新出现在订阅中。用户因配额或禁用停用时，原订阅仍可查看周期、用量与节点，是否能接入由实际授权决定。
-- 连续一小时上报失败时，Agent 关闭 Core 并继续重试。恢复后先补报有效积压并取得最新授权，再启动 Core。Agent 自身退出时，Core 继续按有效授权提供代理。概览的「待处理」可查看待确认的节点移除和存档的异常流量批次。
+- 管理端不可用时，节点代理不受影响。Agent 在本机累计流量并持续重试，恢复后按原采样时间补报。期间按最近一次收到的授权和启停要求运行，Core 或主机重启后也会重新应用，但无法收到新的停用、限额和用户变更。Agent 自身退出时，Core 继续按有效授权提供代理。概览的「待处理」可查看待确认的节点移除和存档的异常流量批次。
 - 服务器组用于多台服务器共享同一份服务商流量。在「服务器组」页面把节点加入组，设置流量上限、统计来源（网卡流量或 sing-box 代理流量）、计量方式（双向合计、仅出站、仅入站或取较大值）和重置周期。Control 每分钟汇总组内各节点本周期的小时流量，达到上限后停止组内所有节点的 Core，新周期开始、固定期限到期、调高上限或校准用量后自动恢复，手动关机的节点保持关机。节点移组在下一整点开始计入新组，原组保留相应历史用量；归档也保留已入账用量。网卡流量包含攻击和扫描流量，最接近服务商计费；sing-box 代理流量按中转估算，每个字节入站、出站各计一次。可按服务商面板的数值校准本周期已用量。
 - 「流量统计」页面按 UTC 自然月展示网卡流量和 sing-box 代理流量，默认当月，可回看近 12 个月，并按服务器组、未分组或单个节点筛选。页面同时列出按组汇总、单机节点和所有机器总和。分组按节点当前所属的组归集。
 - 面板顶部显示管理端版本，节点页显示各节点的 Agent 和 Core 版本，与管理端不一致时标红并在概览提示。
@@ -72,7 +87,7 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 
 ### 证书续签
 
-自签证书有效期为 825 天，已签发的旧证书仍以原到期时间为准。概览会在到期前 30 天提示。证书过期后 Control 仍可启动，Agent 会因校验失败无法上报，连续一小时后停止 Core。续签按以下顺序执行，可避免节点中断：
+自签证书有效期为 825 天，已签发的旧证书仍以原到期时间为准。概览会在到期前 30 天提示。证书过期后 Control 仍可启动，Agent 会因校验失败无法上报，也收不到新的授权，代理继续运行。续签按以下顺序执行，可避免上报中断：
 
 1. 在管理服务器执行 `sudo sbc-control transport renew`，命令会输出新证书路径。此时服务仍使用旧证书。
 2. 将新证书内容追加到每个节点的 `ca_file`，默认是 `/etc/sing-box-control/agent-ca.pem`，保留旧证书，然后重启 `sbc-agent.service`。独立拨测主机的 `--ca-file` 也要同步更新。

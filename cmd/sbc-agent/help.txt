@@ -11,13 +11,13 @@ Sing-box Control · 节点端
   version
       显示程序版本。
   status
-      查询所连接的管理端、最近采集与上报时间、待传队列及应用状态。
+      查询所连接的管理端、最近采集与上报时间、待传队列、应用状态及本月流量。
   check
       检查节点端配置是否可加载、校验。
-  configure --manager-url 地址 [--data-dir 目录] [--name 名称]
+  configure [--manager-url 地址] [--data-dir 目录] [--name 名称]
             [--interface 网卡] [--ca-file 文件]
             [--sample-interval 秒] [--report-interval 秒]
-      生成首次使用的配置文件。采集默认 10 秒，上报默认 30 秒。
+      生成首次使用的配置文件。省略 --manager-url 时不连接管理端，只在本机统计流量。采集默认 10 秒，上报默认 30 秒。
   enroll [--ticket-file 文件]
       用一次性票据向管理端注册，并保存签发的节点凭据。
   backup --output 文件 [--include 文件 ...]

@@ -17,7 +17,7 @@
 <dl>
 <div><dt><code>manager_url</code> 与 <code>ca_file</code></dt><dd>前者填写 Agent 可访问的管理端对外地址。使用系统信任的 HTTPS 证书时，<code>ca_file</code> 可留空。</dd></div>
 <div><dt><code>core_socket</code></dt><dd>Agent 通过这个本机 Socket 与独立的 sbc-core 通信。协议监听和 TLS 在节点配置中维护，订阅公开地址在 Control 主机的 <code>subscription_endpoints_file</code> 中维护。</dd></div>
-<div><dt>节点启动和关机</dt><dd>只操作 sbc-core，Agent 保持运行。连续一小时上报失败会关机，补报完成后按 Control 的最新目标恢复。节点下线或关机时从订阅自动剔除。</dd></div>
+<div><dt>节点启动和关机</dt><dd>只操作 sbc-core，Agent 保持运行。管理端不可用时节点按最近一次授权继续代理，流量在本机累计，恢复后补报。节点下线或关机时从订阅自动剔除。</dd></div>
 </dl>
 </article>
 <article class="card tools">

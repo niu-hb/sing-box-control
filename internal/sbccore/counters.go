@@ -59,7 +59,7 @@ func (r *Runtime) activeCounters() map[string]bool {
 		}
 	}
 	for session := range r.sessions {
-		active[session.user] = true
+		active[session.counters.user] = true
 	}
 	return active
 }

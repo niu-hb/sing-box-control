@@ -405,7 +405,7 @@ func (a *Access) certificateWarning(now time.Time) string {
 	if !now.Before(expires) {
 		message = "管理端证书已过期，到期时间 "
 	}
-	message += expires.UTC().Format(time.DateTime) + "（UTC）。证书失效后节点无法上报，连续一小时后会停止代理。"
+	message += expires.UTC().Format(time.DateTime) + "（UTC）。证书失效后节点无法上报，也收不到新的授权，代理按最近一次授权继续运行。"
 	if active.Transport.Mode == "self-signed" {
 		return message + "请在管理服务器执行 sudo sbc-control transport renew，并按帮助页的步骤更新节点。"
 	}

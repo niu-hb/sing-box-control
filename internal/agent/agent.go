@@ -47,6 +47,9 @@ func (a *Agent) identity() (protocol.Identity, error) {
 
 // Enroll persists an issued credential before any reporting or application takes place.
 func (a *Agent) Enroll(ctx context.Context, ticketFile string) error {
+	if !a.Config.Managed() {
+		return errors.New("set manager_url before enrolling")
+	}
 	ticket, err := core.ReadSecret(ticketFile)
 	if err != nil {
 		return err
@@ -94,7 +97,7 @@ func (a *Agent) request(ctx context.Context, route, token string, data, out any)
 }
 
 func (a *Agent) Run(ctx context.Context) error {
-	if _, err := a.identity(); errors.Is(err, os.ErrNotExist) && a.Config.TicketFile != "" {
+	if _, err := a.identity(); errors.Is(err, os.ErrNotExist) && a.Config.Managed() && a.Config.TicketFile != "" {
 		if err = a.Enroll(ctx, a.Config.TicketFile); err != nil {
 			return err
 		}
@@ -194,7 +197,6 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 	}
 	now := time.Now().UTC()
 	ops.WriteString(core.Put("local", "last_sync", now))
-	ctl.LastSuccess = now
 	ops.WriteString(core.Put("local", "core_control", *ctl))
 	if response.Desired != nil {
 		ops.WriteString(core.Put("local", "core_desired", response.Desired))
@@ -211,7 +213,7 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 	}
 	previousStop := ctl.Stopped
 	if response.Desired != nil {
-		if err := a.applyCore(ctx, *response.Desired, ctl, len(pending) > 0); err != nil {
+		if err := a.applyCore(ctx, *response.Desired, ctl); err != nil {
 			log.Printf("core authorization application: %v", err)
 		}
 		if err := a.DB.Write(core.Put("local", "core_control", *ctl)); err != nil {
@@ -243,6 +245,10 @@ func (a *Agent) Status() (map[string]any, error) {
 	if _, err := a.DB.Get("local", "core_control", &ctl); err != nil {
 		return nil, err
 	}
+	traffic, err := a.monthTraffic(time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
 	pending := strconv.Itoa(len(rows))
 	if len(rows) == protocol.MaxBatches {
 		pending += "+"
@@ -251,6 +257,24 @@ func (a *Agent) Status() (map[string]any, error) {
 	return map[string]any{
 		"id": id.ID, "version": core.Version, "manager_url": a.Config.ManagerURL,
 		"pending_batches": pending, "last_sync": last, "authorization": ctl.Authorization, "sample": status,
-		"core_online": err == nil, "applied": managed.Revision, "inbounds": managed.Inbounds,
+		"core_online": err == nil, "applied": managed.Revision, "inbounds": managed.Inbounds, "month_traffic": traffic,
 	}, nil
+}
+
+type trafficTotal struct {
+	Source  string `json:"source"`
+	Subject string `json:"subject"`
+	RX      uint64 `json:"rx"`
+	TX      uint64 `json:"tx"`
+}
+
+// monthTraffic sums what the node itself recorded in the current UTC month.
+func (a *Agent) monthTraffic(now time.Time) ([]trafficTotal, error) {
+	month := now.Format("2006-01")
+	totals := []trafficTotal{}
+	err := a.DB.Query(fmt.Sprintf(`SELECT source,subject,sum(rx) rx,sum(tx) tx FROM node_traffic_hourly
+WHERE hour>=%[1]s GROUP BY source,subject
+UNION ALL SELECT 'vnstat','',sum(rx),sum(tx) FROM net_traffic_snapshots
+WHERE period>=%[1]s AND length(period)=%[2]d GROUP BY node;`, core.Quote(month), len(time.DateOnly)), &totals)
+	return totals, err
 }

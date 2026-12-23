@@ -20,7 +20,7 @@ def patch(root, path, replacements):
 
 def fix_vless(root):
     patch(root, 'vendor/github.com/sagernet/sing-vmess/vless/service.go', [
-        ('type Service[T comparable] struct {', 'type Service[T comparable] struct {\n\tAuthorize func(context.Context, [16]byte, net.Conn) (context.Context, string, func(), bool)', 1),
+        ('type Service[T comparable] struct {', 'type Service[T comparable] struct {\n\tAuthorize func(context.Context, [16]byte, net.Conn, T, bool) (context.Context, string, func(), bool)', 1),
         ('onClose N.CloseHandlerFunc) error {\n\trequest', 'onClose N.CloseHandlerFunc) (result error) {\n\trequest', 1),
         ('''\tif !loaded {
 \t\treturn E.New("unknown UUID: ", uuid.FromBytesOrNil(request.UUID[:]))
@@ -29,7 +29,7 @@ def fix_vless(root):
 \tuserFlow := s.userFlow[user]''', '''\tuserFlow := s.userFlow[user]
 \tif s.Authorize != nil {
 \t\tvar release func()
-\t\tctx, userFlow, release, loaded = s.Authorize(ctx, request.UUID, conn)
+\t\tctx, userFlow, release, loaded = s.Authorize(ctx, request.UUID, conn, user, loaded)
 \t\tif loaded {
 \t\t\tonClose = N.AppendClose(onClose, func(error) { release() })
 \t\t\tdefer func() { if result != nil { release() } }()
@@ -49,8 +49,10 @@ def fix_vless(root):
 \t\tvar flow string
 \t\tif len(options.Users) > 0 { flow = options.Users[0].Flow } else if options.TLS != nil && options.TLS.Reality != nil && options.TLS.Reality.Enabled { flow = "xtls-rprx-vision" }
 \t\tfor _, user := range options.Users { if user.Flow != flow { return nil, E.New("managed VLESS inbound requires a single flow") } }
-\t\tservice.Authorize = func(ctx context.Context, key [16]byte, conn net.Conn) (context.Context, string, func(), bool) {
-\t\t\tctx, _, release, ok := runtime.Authenticate(ctx, C.TypeVLESS, string(key[:]), func() { _ = conn.Close() })
+\t\tservice.Authorize = func(ctx context.Context, key [16]byte, conn net.Conn, user int, known bool) (context.Context, string, func(), bool) {
+\t\t\tvar local string
+\t\t\tif known { local = sbccore.LocalUser(options.Users[user].Name, user) }
+\t\t\tctx, _, release, ok := runtime.Authenticate(ctx, C.TypeVLESS, string(key[:]), local, func() { _ = conn.Close() })
 \t\t\treturn ctx, flow, release, ok
 \t\t}
 \t}
@@ -68,7 +70,7 @@ def fix_hysteria(root):
     patch(root, 'vendor/github.com/sagernet/sing-quic/hysteria2/service.go', [
         ('"sync"', '"sync"\n\t"sync/atomic"', 1),
         ('type Service[U comparable] struct {', '''type Service[U comparable] struct {
-\tAuthorize func(context.Context, string, func()) (context.Context, func(), bool)''', 1),
+\tAuthorize func(context.Context, string, U, bool, func()) (context.Context, func(), bool)''', 1),
         ('authenticated bool', 'authenticated atomic.Bool\n\tauthLock sync.Mutex', 1),
         ('\t\tif s.authenticated {', '\t\ts.authLock.Lock()\n\t\tdefer s.authLock.Unlock()\n\t\tif s.authenticated.Load() {', 1),
         ('\t\tuser, loaded := s.userMap[request.Auth]', '''\t\tif s.receiveBPS > 0 && s.ignoreClientBandwidth && request.Rx == 0 {
@@ -78,7 +80,7 @@ def fix_hysteria(root):
 \t\tuser, loaded := s.userMap[request.Auth]
 \t\tif s.Authorize != nil {
 \t\t\tvar release func()
-\t\t\ts.ctx, release, loaded = s.Authorize(s.ctx, request.Auth, func() { _ = s.quicConn.CloseWithError(0, "") })
+\t\t\ts.ctx, release, loaded = s.Authorize(s.ctx, request.Auth, user, loaded, func() { _ = s.quicConn.CloseWithError(0, "") })
 \t\t\tif loaded { context.AfterFunc(s.quicConn.Context(), release) }
 \t\t}''', 1),
         ('s.authenticated = true', 's.authenticated.Store(true)', 1),
@@ -88,8 +90,10 @@ def fix_hysteria(root):
         ('"context"', f'"context"\n\t"{UPSTREAM}/internal/sbccore"', 1),
         ('\tinbound.service = hysteriaService', '''\tif runtime := sbccore.FromContext(ctx); runtime != nil {
 \t\truntime.Register(tag, C.TypeHysteria2, options.ListenPort)
-\t\thysteriaService.Authorize = func(ctx context.Context, password string, closeSession func()) (context.Context, func(), bool) {
-\t\t\tctx, _, release, ok := runtime.Authenticate(ctx, C.TypeHysteria2, password, closeSession)
+\t\thysteriaService.Authorize = func(ctx context.Context, password string, user int, known bool, closeSession func()) (context.Context, func(), bool) {
+\t\t\tvar local string
+\t\t\tif known { local = sbccore.LocalUser(options.Users[user].Name, user) }
+\t\t\tctx, _, release, ok := runtime.Authenticate(ctx, C.TypeHysteria2, password, local, closeSession)
 \t\t\treturn ctx, release, ok
 \t\t}
 \t}

@@ -30,6 +30,10 @@ type checkpoint struct {
 
 var ifacePattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,32}$`)
 
+// localSource labels users of the node's own Core configuration. Control does not know them,
+// so their traffic is only kept on the node.
+const localSource = "local"
+
 func (a *Agent) collect(ctx context.Context) error {
 	a.sampleMu.Lock()
 	defer a.sampleMu.Unlock()
@@ -68,13 +72,17 @@ func (a *Agent) collect(ctx context.Context) error {
 		batchAt = st.LastStatsAt
 	}
 	ops := core.Put("local", "status", st) + core.Put("local", "checkpoint", current)
+	ops += localHourlySQL(batchAt, traffic)
+	traffic = slices.DeleteFunc(traffic, func(t protocol.Traffic) bool { return t.Source == localSource })
+	if !a.Config.Managed() {
+		traffic = nil
+	}
 	const samplesPerBatch = 500
 	for len(traffic) > 0 {
 		count := min(len(traffic), samplesPerBatch)
 		samples := traffic[:count]
 		b := protocol.Batch{ID: core.UUID(), At: batchAt, Traffic: samples}
 		ops += core.Put("outbox", batchAt.Format("2006-01-02T15:04:05.000000000Z")+"/"+b.ID, b)
-		ops += localHourlySQL(batchAt, samples)
 		traffic = traffic[count:]
 	}
 	if err := a.DB.Write(ops); err != nil {

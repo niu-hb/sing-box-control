@@ -11,9 +11,11 @@ const (
 	MaxBatches          = 60
 	MaxUsers            = 3000
 	MaxTraffic          = MaxUsers + 200
-	ControlTimeout      = time.Hour
 	CoreCounterPageSize = 256
 )
+
+// LocalUserPrefix marks traffic of users defined in the node's own Core configuration.
+const LocalUserPrefix = "local/"
 
 type Enroll struct{ Ticket string }
 type Identity struct {

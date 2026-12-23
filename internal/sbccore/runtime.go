@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -14,6 +15,7 @@ import (
 
 type session struct {
 	kind, key, user string
+	local           bool
 	close           func()
 	counters        *Counters
 }
@@ -104,7 +106,7 @@ func (r *Runtime) Apply(want protocol.CoreAuthorization) error {
 	var revoked []func()
 	// The applied user list is the authorization instruction from Control.
 	for s := range r.sessions {
-		if next[s.kind][s.key] != s.user {
+		if s.local || next[s.kind][s.key] != s.user {
 			revoked = append(revoked, s.close)
 			delete(r.sessions, s)
 		}
@@ -159,15 +161,33 @@ func (r *Runtime) validate(want protocol.CoreAuthorization) (map[string]map[stri
 	return next, nil
 }
 
-func (r *Runtime) Authenticate(ctx context.Context, kind, key string, closeSession func()) (context.Context, string, func(), bool) {
+// LocalUser names a user of the node's own configuration the way sing-box does.
+func LocalUser(name string, index int) string {
+	if name == "" {
+		return strconv.Itoa(index)
+	}
+	return name
+}
+
+// Authenticate accepts users from Control. Until Control has issued any authorization, it accepts
+// the matching user of the node's own configuration, so that Core also works on its own.
+func (r *Runtime) Authenticate(ctx context.Context, kind, key, localUser string, closeSession func()) (context.Context, string, func(), bool) {
 	r.mu.Lock()
 	user, ok := r.grants[kind][key]
+	local := r.revision == 0
+	if local {
+		user, ok = localUser, localUser != ""
+	}
 	if !ok {
 		r.mu.Unlock()
 		return ctx, "", nil, false
 	}
-	c := r.counter(user)
-	s := &session{kind: kind, key: key, user: user, close: sync.OnceFunc(closeSession), counters: c}
+	subject := user
+	if local {
+		subject = protocol.LocalUserPrefix + user
+	}
+	c := r.counter(subject)
+	s := &session{kind: kind, key: key, user: user, local: local, close: sync.OnceFunc(closeSession), counters: c}
 	r.sessions[s] = true
 	r.mu.Unlock()
 	release := func() {

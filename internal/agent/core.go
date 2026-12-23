@@ -22,6 +22,7 @@ import (
 
 const managedCoreUnit = "sbc-core.service"
 const backlogRetry = time.Second
+const maxSyncDelay = 5 * time.Minute
 const finalCollectionTimeout = 20 * time.Second
 const (
 	coreReadyTimeout  = 10 * time.Second
@@ -32,8 +33,6 @@ const authorizationErrorBodyLimit = 128
 var errCoreUnavailable = errors.New("core management socket unavailable")
 
 type coreControl struct {
-	LastSuccess               time.Time
-	Recovery                  bool
 	Stopped                   uint64
 	Authorization             protocol.AuthorizationStatus
 	FailedAuthorizationDigest string `json:",omitempty"`
@@ -148,7 +147,12 @@ func (a *Agent) collectCore(ctx context.Context, old checkpoint, current *checkp
 			ack.Counters = append(ack.Counters, user)
 		}
 		if change != (counter{}) {
-			traffic = append(traffic, protocol.Traffic{Source: "user", Subject: user.User, RX: change.RX, TX: change.TX})
+			source := "user"
+			name, local := strings.CutPrefix(user.User, protocol.LocalUserPrefix)
+			if local {
+				source = localSource
+			}
+			traffic = append(traffic, protocol.Traffic{Source: source, Subject: name, RX: change.RX, TX: change.TX})
 		}
 	}
 	return traffic, ack, nil
@@ -190,8 +194,8 @@ func (a *Agent) acknowledgeCoreCounters(ctx context.Context, ack protocol.CoreCo
 	return nil
 }
 
-func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreControl, hasBacklog bool) (err error) {
-	if !want.Stopped && !(ctl.Recovery && hasBacklog) {
+func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreControl) (err error) {
+	if !want.Stopped {
 		defer func() { ctl.recordAuthorizationResult(want, err) }()
 	}
 	if want.Revision == 0 {
@@ -209,9 +213,6 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 			ctl.Stopped = want.Revision
 		}
 		ctl.clearAuthorizationFailures()
-		return nil
-	}
-	if ctl.Recovery && hasBacklog {
 		return nil
 	}
 	status, err := a.coreStatus(ctx)
@@ -236,7 +237,7 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 	} else {
 		ctl.observeAuthorization(status)
 	}
-	ctl.Recovery, ctl.Stopped = false, 0
+	ctl.Stopped = 0
 	return nil
 }
 
@@ -289,23 +290,14 @@ func (a *Agent) managedReport(ctx context.Context, ctl *coreControl, req *protoc
 	if ctl.Stopped != 0 {
 		req.CoreStopped, req.Applied = true, ctl.Stopped
 		req.Status.Apply = "已确认关机"
-	} else if ctl.Recovery {
-		req.Status.Apply = "上报中断保护，等待补报"
 	}
 	return ""
 }
 
 func (a *Agent) runManaged(ctx context.Context) error {
 	var ctl coreControl
-	found, err := a.DB.Get("local", "core_control", &ctl)
-	if err != nil {
+	if _, err := a.DB.Get("local", "core_control", &ctl); err != nil {
 		return err
-	}
-	if !found {
-		ctl.LastSuccess = time.Now().UTC()
-		if err := a.DB.Write(core.Put("local", "core_control", ctl)); err != nil {
-			return err
-		}
 	}
 	collectionDone := make(chan struct{})
 	go func() {
@@ -320,29 +312,33 @@ func (a *Agent) runManaged(ctx context.Context) error {
 			log.Printf("final agent traffic collection: %v", err)
 		}
 	}()
+	if !a.Config.Managed() {
+		<-ctx.Done()
+		return nil
+	}
 	period := core.Seconds(a.Config.ReportInterval)
 	delay := period
+	var nextSync time.Time
 	for ctx.Err() == nil {
-		if err := a.coreTimeout(ctx, &ctl); err != nil {
-			log.Printf("core timeout protection: %v", err)
-		}
-		backlog, err := a.syncNode(ctx, &ctl)
-		wait := delay
-		switch {
-		case err != nil:
-			log.Printf("sync: %v", err)
-			if err := a.recoverCoreWithinGrace(ctx, &ctl); err != nil {
-				log.Printf("recover core: %v", err)
+		wait := period
+		if !time.Now().Before(nextSync) {
+			backlog, err := a.syncNode(ctx, &ctl)
+			switch {
+			case err != nil:
+				log.Printf("sync: %v", err)
+				nextSync = time.Now().Add(delay)
+				delay = min(delay*2, maxSyncDelay)
+			case backlog:
+				wait, delay = backlogRetry, period
+			default:
+				delay = period
 			}
-			delay = min(delay*2, 5*time.Minute)
-		case backlog:
-			wait, delay = backlogRetry, period
-		default:
-			wait, delay = period, period
 		}
-		if !ctl.Recovery {
-			remaining := time.Until(ctl.LastSuccess.Add(protocol.ControlTimeout))
-			wait = min(wait, max(backlogRetry, remaining))
+		// Control may be unreachable for any length of time, so keep its last instruction in force.
+		if time.Now().Before(nextSync) {
+			if err := a.keepCore(ctx, &ctl); err != nil {
+				log.Printf("keep core state: %v", err)
+			}
 		}
 		if !core.Wait(ctx, wait) {
 			break
@@ -351,32 +347,28 @@ func (a *Agent) runManaged(ctx context.Context) error {
 	return nil
 }
 
-func (a *Agent) recoverCoreWithinGrace(ctx context.Context, ctl *coreControl) error {
-	if ctl.Recovery || ctl.Stopped != 0 || time.Since(ctl.LastSuccess) >= protocol.ControlTimeout {
-		return nil
-	}
-	if _, err := a.coreStatus(ctx); !errors.Is(err, errCoreUnavailable) {
-		return err
-	}
+// keepCore reapplies the last instruction from Control after Core or the host restarts.
+func (a *Agent) keepCore(ctx context.Context, ctl *coreControl) error {
 	var cached protocol.Desired
 	found, err := a.DB.Get("local", "core_desired", &cached)
-	if err != nil || !found || cached.Stopped {
+	if err != nil || !found {
 		return err
 	}
-	applyErr := a.applyCore(ctx, cached, ctl, false)
+	if !cached.Stopped {
+		status, err := a.coreStatus(ctx)
+		if err != nil && !errors.Is(err, errCoreUnavailable) {
+			return err
+		}
+		if err == nil && status.Revision != 0 {
+			return nil
+		}
+	}
+	before := *ctl
+	applyErr := a.applyCore(ctx, cached, ctl)
+	if *ctl == before {
+		return applyErr
+	}
 	return errors.Join(applyErr, a.DB.Write(core.Put("local", "core_control", *ctl)))
-}
-
-func (a *Agent) coreTimeout(ctx context.Context, ctl *coreControl) error {
-	if time.Since(ctl.LastSuccess) < protocol.ControlTimeout || ctl.Recovery {
-		return nil
-	}
-	// Keep the timeout pending until the service manager confirms the stop.
-	if err := a.stopCore(ctx); err != nil {
-		return err
-	}
-	ctl.Recovery = true
-	return a.DB.Write(core.Put("local", "core_control", *ctl))
 }
 
 func command(ctx context.Context, name string, args ...string) error {

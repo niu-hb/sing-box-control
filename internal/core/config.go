@@ -69,16 +69,25 @@ func AgentDefaults() AgentConfig {
 		CoreSocket: "/run/sing-box-control-core/control.sock"}
 }
 
+// Managed reports whether the node belongs to a Control. Without one, the Agent only records traffic.
+func (c AgentConfig) Managed() bool { return c.ManagerURL != "" }
+
 func (c AgentConfig) Validate() error {
+	if c.SampleInterval < 1 || c.SampleInterval > 3600 || c.ReportInterval < 1 || c.ReportInterval > 3600 {
+		return errors.New("interval must be 1–3600 seconds")
+	}
+	if !filepath.IsAbs(c.CoreSocket) {
+		return errors.New("Agent requires an absolute Core socket path")
+	}
+	if !c.Managed() {
+		return nil
+	}
 	origin, err := Origin(c.ManagerURL)
 	if err != nil {
 		return err
 	}
-	if c.SampleInterval < 1 || c.SampleInterval > 3600 || c.ReportInterval < 1 || c.ReportInterval > 3600 {
-		return errors.New("interval must be 1–3600 seconds")
-	}
-	if origin.Scheme != "https" || !filepath.IsAbs(c.CoreSocket) {
-		return errors.New("Agent requires an HTTPS manager URL and an absolute Core socket path")
+	if origin.Scheme != "https" {
+		return errors.New("Agent requires an HTTPS manager URL")
 	}
 	return nil
 }

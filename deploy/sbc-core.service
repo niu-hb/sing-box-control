@@ -21,3 +21,6 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
