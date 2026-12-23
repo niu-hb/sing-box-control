@@ -33,11 +33,11 @@ Sing-box Control · 管理端
   transport renew [--restart]
       续签自签证书，重启后启用。先把输出的新证书追加到各节点的 CA 文件并重启 Agent，再重启管理端。
       加 --restart 时立即启用，尚未信任新证书的节点会无法上报。
-  backup --output 文件 [--password-file 文件] [--include 文件 ...]
-      加密备份配置、运行数据、密钥、外部订阅入口文件和当前使用的文件模式证书。
+  backup --output 文件 [--include 文件 ...]
+      备份配置、运行数据、密钥、外部订阅入口文件和当前使用的文件模式证书。
       可重复使用 --include 加入其他文件。
-  restore --input 文件 --destination 新目录 [--password-file 文件]
-      解密备份并恢复到尚不存在的目录，附加文件的原路径见 included-files.json。
+  restore --input 文件 --destination 新目录
+      将备份恢复到尚不存在的目录，附加文件的原路径见 included-files.json。
   run
       在前台启动管理端，通常由 systemd 调用。
 

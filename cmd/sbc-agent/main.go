@@ -147,18 +147,13 @@ func restore(args []string) error {
 	f := flag.NewFlagSet("restore", flag.ContinueOnError)
 	file := f.String("input", "", "archive path")
 	dir := f.String("destination", "", "new data directory")
-	passwordFile := f.String("password-file", "-", "private file or - for stdin")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
 	if *file == "" || *dir == "" {
 		return errors.New("specify --input and --destination")
 	}
-	secret, err := core.ReadSecret(*passwordFile)
-	if err != nil {
-		return err
-	}
-	return core.Restore(*file, *dir, secret)
+	return core.Restore(*file, *dir)
 }
 
 //go:embed help.txt

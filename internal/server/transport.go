@@ -330,13 +330,14 @@ func serve(srv *http.Server, l net.Listener, done chan<- error) {
 	done <- err
 }
 
-func (s *Server) Run(ctx context.Context, a *Access) error {
+func (s *Server) Run(ctx context.Context, a *Access, configFile string) error {
 	s.access = a
 	if err := s.maintainQuotas(time.Now().UTC()); err != nil {
 		return err
 	}
 	go s.runQuotaMaintenance(ctx)
 	go s.tidy(ctx)
+	go s.runBackups(ctx, configFile)
 	return a.run(ctx, s.Handler())
 }
 

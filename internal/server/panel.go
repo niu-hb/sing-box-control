@@ -69,6 +69,8 @@ type pageView struct {
 	Stats                                                 *trafficStats
 	BlockedGroups                                         []string
 	AuthorizationAlerts, VersionMismatches                int
+	LastBackup                                            *backupFile
+	BackupFailed                                          bool
 	Base, CSRF, Revealed, Notice                          string
 	Secure                                                bool
 	Nodes                                                 []nodeView

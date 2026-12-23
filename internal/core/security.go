@@ -1,8 +1,6 @@
 package core
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/pbkdf2"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -45,44 +43,4 @@ func VerifyPassword(encoded, password string) bool {
 	}
 	actual, err := key(password, salt)
 	return err == nil && subtle.ConstantTimeCompare(actual, digest) == 1
-}
-
-func Seal(data []byte, password string) ([]byte, error) {
-	if len(password) < 12 {
-		return nil, errors.New("backup password must contain at least 12 bytes")
-	}
-	salt := random(16)
-	derived, err := key(password, salt)
-	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(derived)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil {
-		return nil, err
-	}
-	header := append([]byte("SBC1"), salt...)
-	return append(header, gcm.Seal(nil, nil, data, header)...), nil
-}
-
-func Unseal(data []byte, password string) ([]byte, error) {
-	if len(data) < 48 || string(data[:4]) != "SBC1" {
-		return nil, errors.New("invalid backup header")
-	}
-	derived, err := key(password, data[4:20])
-	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(derived)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil {
-		return nil, err
-	}
-	return gcm.Open(nil, nil, data[20:], data[:20])
 }

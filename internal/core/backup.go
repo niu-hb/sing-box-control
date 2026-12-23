@@ -3,6 +3,7 @@ package core
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -25,7 +26,6 @@ const (
 func BackupCommand(db Store, dataDir, config string, includes, args []string) error {
 	flags := flag.NewFlagSet("backup", flag.ContinueOnError)
 	output := flags.String("output", "", "archive path")
-	passwordFile := flags.String("password-file", "-", "private file or - for stdin")
 	flags.Func("include", "additional file to include; repeat for multiple files", func(file string) error {
 		if file == "" {
 			return errors.New("include requires a file path")
@@ -39,18 +39,15 @@ func BackupCommand(db Store, dataDir, config string, includes, args []string) er
 	if *output == "" {
 		return errors.New("specify --output")
 	}
-	secret, err := ReadSecret(*passwordFile)
-	if err != nil {
+	if err := Backup(db, dataDir, config, *output, includes...); err != nil {
 		return err
 	}
-	if err := Backup(db, dataDir, config, *output, secret, includes...); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(os.Stdout, *output)
+	_, err := fmt.Fprintln(os.Stdout, *output)
 	return err
 }
 
-func Backup(db Store, dataDir, config, output, password string, includes ...string) error {
+// Backup writes a plain archive that holds credentials, so only its owner may read it.
+func Backup(db Store, dataDir, config, output string, includes ...string) error {
 	tmp, err := os.MkdirTemp("", ".sbc-backup-")
 	if err != nil {
 		return err
@@ -98,17 +95,20 @@ func Backup(db Store, dataDir, config, output, password string, includes ...stri
 		return err
 	}
 	var b bytes.Buffer
-	tarWriter := tar.NewWriter(&b)
+	compressor := gzip.NewWriter(&b)
+	tarWriter := tar.NewWriter(compressor)
+	remaining := int64(maxBackup - backupOverhead)
 	info, err := snapshot.Stat()
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxBackup-backupOverhead {
+	if !info.Mode().IsRegular() || info.Size() > remaining {
 		return errors.New("database snapshot is not a regular file or exceeds the archive size limit")
 	}
 	if err := writeBackupEntry(tarWriter, "control.db", info.Size(), snapshot); err != nil {
 		return err
 	}
+	remaining -= info.Size()
 	if len(manifest) > 0 {
 		data, err := json.MarshalIndent(manifest, "", "  ")
 		if err != nil {
@@ -119,18 +119,16 @@ func Backup(db Store, dataDir, config, output, password string, includes ...stri
 		}
 	}
 	for name, file := range entries {
-		if err := backupFile(tarWriter, name, file, int64(maxBackup-backupOverhead-b.Len())); err != nil {
+		size, err := backupFile(tarWriter, name, file, remaining)
+		if err != nil {
 			return err
 		}
+		remaining -= size
 	}
-	if err = tarWriter.Close(); err != nil {
+	if err := errors.Join(tarWriter.Close(), compressor.Close()); err != nil {
 		return err
 	}
-	encrypted, err := Seal(b.Bytes(), password)
-	if err != nil {
-		return err
-	}
-	return Atomic(output, encrypted, 0600)
+	return Atomic(output, b.Bytes(), 0600)
 }
 
 func openBackupSnapshot(db Store, tmp string) (*os.File, error) {
@@ -195,27 +193,27 @@ func addBackupFiles(entries map[string]string, includes []string) (map[string]st
 	return manifest, nil
 }
 
-func backupFile(writer *tar.Writer, name, filename string, remaining int64) (err error) {
+func backupFile(writer *tar.Writer, name, filename string, remaining int64) (size int64, err error) {
 	info, err := os.Stat(filename)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("backup input is not a regular file: %s", filename)
+		return 0, fmt.Errorf("backup input is not a regular file: %s", filename)
 	}
 	file, err := os.Open(filename)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
 	info, err = file.Stat()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > remaining {
-		return fmt.Errorf("backup input is not a regular file or exceeds the remaining archive size: %s", filename)
+		return 0, fmt.Errorf("backup input is not a regular file or exceeds the remaining archive size: %s", filename)
 	}
-	return writeBackupEntry(writer, name, info.Size(), file)
+	return info.Size(), writeBackupEntry(writer, name, info.Size(), file)
 }
 
 func writeBackupEntry(writer *tar.Writer, name string, size int64, source io.Reader) error {
@@ -226,7 +224,7 @@ func writeBackupEntry(writer *tar.Writer, name string, size int64, source io.Rea
 	return err
 }
 
-func Restore(input, dest, password string) error {
+func Restore(input, dest string) error {
 	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("restore destination must not exist")
 	}
@@ -237,20 +235,21 @@ func Restore(input, dest, password string) error {
 	if !st.Mode().IsRegular() || st.Size() > maxBackup {
 		return errors.New("invalid backup archive size")
 	}
-	b, err := os.ReadFile(input)
+	archive, err := os.Open(input)
 	if err != nil {
 		return err
 	}
-	plain, err := Unseal(b, password)
+	defer archive.Close()
+	unzipped, err := gzip.NewReader(archive)
 	if err != nil {
-		return err
+		return fmt.Errorf("invalid backup archive: %w", err)
 	}
 	tmp, err := os.MkdirTemp(filepath.Dir(dest), ".restore-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	reader := tar.NewReader(bytes.NewReader(plain))
+	reader := tar.NewReader(io.LimitReader(unzipped, maxBackup))
 	seen := map[string]bool{}
 	for {
 		h, err := reader.Next()

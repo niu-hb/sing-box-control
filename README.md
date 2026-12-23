@@ -82,12 +82,21 @@ sudo bash install.sh agent --repo niu-hb/sing-box-control \
 
 ## 备份与恢复
 
-`sbc-agent backup` 和 `sbc-control backup` 都生成加密备份，默认从标准输入读取密码。节点端使用默认 Agent 配置时包含 Core 配置，设置了私有 CA 时一并备份。Core 引用的证书、私钥、规则集等独立文件使用可重复的 `--include` 指定。使用自定义 Agent 配置路径时，也通过 `--include` 指定 Core JSON。管理端自动包含订阅入口定义文件、托管证书，以及 `files` 模式下当前生效的证书和私钥。反向代理或证书续签服务的文件按原运维方式备份。为控制体积，管理端备份不含原始流量批次，汇总统计、配额用量和待处理的异常批次均会保留。
+`sbc-agent backup` 和 `sbc-control backup` 都生成不加密的 `tar.gz` 备份，内含凭据和私钥，请妥善保管。节点端使用默认 Agent 配置时包含 Core 配置，设置了私有 CA 时一并备份。Core 引用的证书、私钥、规则集等独立文件使用可重复的 `--include` 指定。使用自定义 Agent 配置路径时，也通过 `--include` 指定 Core JSON。管理端自动包含订阅入口定义文件、托管证书，以及 `files` 模式下当前生效的证书和私钥。反向代理或证书续签服务的文件按原运维方式备份。为控制体积，管理端备份不含原始流量批次，汇总统计、配额用量和待处理的异常批次均会保留。
 
 ```bash
-sudo sbc-agent backup --output /root/node.sbc \
+sudo sbc-agent backup --output /root/node.tar.gz \
   --include /path/to/core-cert.pem --include /path/to/core-key.pem
-sudo sbc-agent restore --input /root/node.sbc --destination /root/node-restore
+sudo sbc-agent restore --input /root/node.tar.gz --destination /root/node-restore
+```
+
+管理端每天 00:00（UTC）自动生成一份备份，存放在 `/var/lib/sing-box-control/server/backups/`，文件名为 `control-年月日.tar.gz`，保留最近 7 份。服务启动时如果当天还没有备份，会立即补做。备份失败时概览会显示提示，并每小时重试。
+
+备份不加密，其中包含节点凭据、用户密钥和证书私钥，文件只有 `sbc-control` 账户和 root 可读。请妥善保管，并定期复制到别的机器。
+
+```bash
+sudo sbc-control restore --input /var/lib/sing-box-control/server/backups/control-20260101.tar.gz \
+  --destination /root/control-restore
 ```
 
 恢复输出到全新目录。`configuration.json` 是原服务配置，`control.db` 是对应服务的状态库。附加文件在 `files/` 下，`included-files.json` 记录包内路径对应的原路径。迁机时按清单将文件部署到目标路径，给 Agent、Core 或 Control 分别设置原服务需要的属主与访问权限，再运行相应的 `check` 命令。接管原节点身份前先停止旧节点。默认安装的管理端备份由 `sbc-control` 账户执行，输出目录和附加文件需要对该账户分别可写和可读。

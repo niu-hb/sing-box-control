@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"sing-box-control/internal/core"
@@ -86,6 +87,7 @@ type Server struct {
 	attempts      map[string]time.Time
 	actions       map[string]time.Time
 	trusted       []*net.IPNet
+	backupFailed  atomic.Bool
 }
 
 func New(config core.ServerConfig, db core.Store) (*Server, error) {

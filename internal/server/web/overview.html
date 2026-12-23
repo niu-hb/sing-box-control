@@ -14,6 +14,7 @@
 {{if .PendingNodes}}<p class="notice">{{.PendingNodes}} 个节点尚未应用最新用户配置。可前往节点详情查看应用状态。</p>{{end}}
 {{if .AuthorizationAlerts}}<p class="warning" role="status">{{.AuthorizationAlerts}} 个节点持续应用授权失败。<a href="{{.Base}}nodes">查看节点</a></p>{{end}}
 {{if .VersionMismatches}}<p class="warning" role="status">{{.VersionMismatches}} 个节点的版本与管理端 {{controlVersion}} 不一致。<a href="{{.Base}}nodes">查看节点</a></p>{{end}}
+{{if .BackupFailed}}<p class="warning" role="status">自动备份失败，每小时会重试。可在管理服务器执行 journalctl -u sbc-control.service 查看原因。</p>{{end}}
 <div class="trend-grid">
 <div class="card trend-card"><div class="trend-heading"><h2>网卡流量</h2><p class="subtext">近 7 天 · UTC</p></div>{{template "traffic-series" .Week}}</div>
 <div class="card trend-card"><div class="trend-heading"><h2>sing-box 代理流量</h2><p class="subtext">近 7 天 · UTC</p></div>{{template "traffic-series" .ProxyWeek}}</div>
@@ -23,7 +24,7 @@
 {{range .Groups}}<tr><th><a href="{{$.Base}}groups?selected={{.ID}}">{{.Name}}</a></th><td{{if .Blocked}} class="danger"{{end}}>{{if .Blocked}}已超限停机{{else if .Usage.Ended}}已到期{{else if not .Usage.Active}}未开始{{else}}正常{{end}}</td><td>{{bytes .Usage.Used}} / {{.LimitLabel}} · {{.Usage.Percent}}%</td><td>{{.Usage.ShortPeriodLabel}}</td></tr>{{end}}
 </tbody></table></div></div>{{end}}
 <div class="card" id="runtime"><h2>运行信息</h2>
-<p class="subtext">管理端版本 {{controlVersion}}</p></div>
+<p class="subtext">管理端版本 {{controlVersion}} · 最近自动备份 {{with .LastBackup}}{{.AtLabel}}（UTC），{{bytes .Size}}{{else}}暂无{{end}}</p></div>
 <div class="card" id="pending"><h2>待处理</h2>
 <ul>{{range .Nodes}}{{if .Removing}}<li><a href="{{$.Base}}nodes?selected={{.ID}}">{{.DisplayName}} · 等待移除回执</a></li>{{end}}{{end}}</ul>
 {{template "rejected-batches" .}}
