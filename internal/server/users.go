@@ -76,8 +76,6 @@ func (s *Server) updateUser(m *Model, id string, form url.Values, act string, no
 			u.SubscriptionHash = core.Digest(token)
 			secret = s.subscriptionAddress(token)
 		}
-	case "user-import-subscription":
-		u.SubscriptionCiphertext, err = s.importSubscription(u, form.Get("subscription"))
 	}
 	if err != nil {
 		return "", err

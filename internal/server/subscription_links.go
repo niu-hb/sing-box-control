@@ -4,9 +4,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"net/url"
-	"path"
-	"strings"
 
 	"github.com/skip2/go-qrcode"
 
@@ -14,17 +11,6 @@ import (
 )
 
 const subscriptionQRSize = 256
-
-func (s *Server) importSubscription(u User, value string) (string, error) {
-	raw := strings.TrimSpace(value)
-	if link, err := url.ParseRequestURI(raw); err == nil && link.IsAbs() {
-		raw = path.Base(link.Path)
-	}
-	if len(raw) != core.TokenLength || !same(core.Digest(raw), u.SubscriptionHash) {
-		return "", errors.New("链接与此用户当前有效令牌不匹配")
-	}
-	return s.sealCredential(raw)
-}
 
 func (s *Server) subscriptionURL(u User) (string, error) {
 	encoded, err := decode(u.SubscriptionCiphertext)
