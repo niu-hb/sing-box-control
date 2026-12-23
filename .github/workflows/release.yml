@@ -56,8 +56,8 @@ jobs:
             mkdir -p "$package"
             export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
             ldflags="-s -w -X sing-box-control/internal/core.Version=$version"
-            go build -trimpath -ldflags="$ldflags" -o "$package/sbc-control" ./cmd/control-server
-            go build -trimpath -ldflags="$ldflags" -o "$package/sbc-agent" ./cmd/node-agent
+            go build -trimpath -ldflags="$ldflags" -o "$package/sbc-control" ./cmd/sbc-control
+            go build -trimpath -ldflags="$ldflags" -o "$package/sbc-agent" ./cmd/sbc-agent
             install -m 644 deploy/*.service deploy/50-sing-box-control.rules "$package"
             install -m 755 install.sh "$package"
             install -m 0755 "$RUNNER_TEMP/sbc-core/$arch/sbc-core" "$package"
