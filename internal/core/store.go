@@ -89,7 +89,8 @@ DROP TABLE IF EXISTS net_latest;
 DROP TABLE IF EXISTS user_quota_traffic;
 DELETE FROM records WHERE bucket='settings' AND key IN ('hourly-traffic-v1','node-hours-v1','traffic-gaps-v1',
  'quota-traffic-v1','proxy-traffic-v1','rolling-monthly-quota-v1');
-DELETE FROM records WHERE bucket='local' AND key='local-hours-v1';`)
+DELETE FROM records WHERE bucket='local' AND key='local-hours-v1';
+DELETE FROM records WHERE bucket IN ('user-policy','rules','version-label');`)
 	return s, err
 }
 

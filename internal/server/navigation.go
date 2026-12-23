@@ -110,8 +110,7 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, se session, page p
 		Selected: r.URL.Query().Get("selected"),
 		Period:   r.URL.Query().Get("period"), ShowArchived: r.URL.Query().Get("archived") == "1",
 		Month: r.URL.Query().Get("month"), GroupFilter: r.URL.Query().Get("group"), NodeFilter: r.URL.Query().Get("node"),
-		CompareRevision: r.URL.Query().Get("compare"),
-		Navigation:      panelNavigation, Notice: result.Notice, Revealed: result.Revealed, QuotaPause: result.QuotaPause,
+		Navigation: panelNavigation, Notice: result.Notice, Revealed: result.Revealed, QuotaPause: result.QuotaPause,
 	}
 	if err := s.loadPanelPage(&view); err != nil {
 		log.Printf("load panel page %s: %v", page.Path, err)
@@ -119,7 +118,7 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, se session, page p
 		return
 	}
 	if page.Path == "rules" && result.RuleDraft != nil {
-		view.Draft, view.DraftRejected = *result.RuleDraft, true
+		view.RuleText, view.RulesRejected = *result.RuleDraft, true
 	}
 	s.render(w, "panel.html", view)
 }
@@ -159,28 +158,17 @@ func (s *Server) loadPanelPage(view *pageView) error {
 	case "traffic":
 		return s.loadTrafficStats(view, m, time.Now().UTC())
 	case "rules":
-		view.Rules, view.Draft = m.Rules, string(m.Rules.Draft)
-		if hasPolicy(m.Rules.Draft) {
-			view.DraftDigest = core.Digest(view.Draft)
-		} else {
-			view.Draft = string(subscription.Default())
+		view.Rules = m.Rules
+		raw := []byte(m.Rules.Published)
+		view.CustomRules = hasPolicy(raw)
+		if !view.CustomRules {
+			raw = subscription.Default()
 		}
 		var formatted bytes.Buffer
-		if json.Indent(&formatted, []byte(view.Draft), "", "  ") == nil {
-			view.Draft = formatted.String()
-		}
-		if view.RuleHistory, err = s.recentVersions(ruleHistoryBucket); err != nil {
+		if err := json.Indent(&formatted, raw, "", "  "); err != nil {
 			return err
 		}
-		for _, version := range view.RuleHistory {
-			if version.Revision == m.Rules.Revision {
-				view.PublishedVersion = version.Title()
-			}
-		}
-		view.RulePreview, _ = s.previewPolicy(m, []byte(view.Draft))
-		if view.CompareRevision != "" {
-			view.Comparison, err = s.compareRules(m, view.CompareRevision)
-		}
+		view.RuleText = formatted.String()
 	case "audit":
 		view.Audit = m.Audit
 		view.Logins, err = s.loginRecords()
@@ -311,14 +299,7 @@ func (s *Server) loadUserViews(view *pageView, m Model, totals map[string][2]uin
 			}
 		}
 	}
-	var err error
-	if view.UserHistory, err = s.recentVersions(userHistoryBucket); err != nil {
-		return err
-	}
-	if view.CompareRevision != "" && !view.ShowArchived {
-		view.Comparison, err = s.compareUsers(m, view.CompareRevision)
-	}
-	return err
+	return nil
 }
 
 func panelActionDestination(action string) string {
@@ -329,7 +310,7 @@ func panelActionDestination(action string) string {
 		return "groups"
 	case strings.HasPrefix(action, "batch-"):
 		return "overview"
-	case strings.HasPrefix(action, "user-"), action == "users-revert":
+	case strings.HasPrefix(action, "user-"):
 		return "users"
 	case strings.HasPrefix(action, "rules-"):
 		return "rules"

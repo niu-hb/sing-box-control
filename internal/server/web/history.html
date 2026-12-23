@@ -1,9 +1,0 @@
-{{define "version-options"}}<option value="">选择版本</option>{{range .Versions}}<option value="{{.Revision}}"{{if eq .Revision $.Selected}} selected{{end}}>{{.Title}}</option>{{end}}{{end}}
-{{define "version-diff"}}
-{{if .Problem}}<p class="warning" role="status">{{.Problem}}</p>
-{{else if .Changes}}<div class="version-diff"><p class="subtext">恢复到 <strong>{{.Version.Title}}</strong> 后，当前配置会有以下变化。</p>
-<div class="scroll"><table><thead><tr><th>项目</th><th>变化</th></tr></thead><tbody>
-{{range .Changes}}<tr><th>{{.Title}}</th><td>{{with .State}}<p>{{.}}</p>{{end}}{{range .Added}}<p class="diff-added">＋ {{.}}</p>{{end}}{{range .Removed}}<p class="diff-removed">－ {{.}}</p>{{end}}</td></tr>{{end}}
-</tbody></table></div></div>
-{{else}}<p class="notice" role="status">{{.Version.Title}} 与当前配置一致，无需恢复。</p>{{end}}
-{{end}}

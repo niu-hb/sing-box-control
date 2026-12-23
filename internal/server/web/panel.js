@@ -9,42 +9,27 @@ document.querySelectorAll("[data-select]").forEach((input) => {
   input.addEventListener("focus", () => input.select());
 });
 
-const ruleDraft = document.getElementById("rules-draft");
-if (ruleDraft) {
-  const publish = document.querySelector("[data-rule-publish]");
-  const status = document.getElementById("rules-draft-state");
+const ruleText = document.getElementById("rules-text");
+if (ruleText) {
+  const status = document.getElementById("rules-state");
   const initialStatus = status.textContent;
-  const saved = publish.hasAttribute("data-draft-saved");
-  const rejected = ruleDraft.hasAttribute("data-rejected");
+  const rejected = ruleText.hasAttribute("data-rejected");
   const warnBeforeLeaving = (event) => {
     event.preventDefault();
     event.returnValue = true;
   };
-  const updateDraftState = () => {
-    const edited = ruleDraft.value !== ruleDraft.defaultValue;
-    const unsaved = edited || rejected;
-    publish.disabled = !saved || unsaved;
-    status.textContent = edited ? "有未保存的修改。保存草稿后即可发布。" : initialStatus;
-    if (unsaved) window.addEventListener("beforeunload", warnBeforeLeaving);
+  const updateState = () => {
+    const edited = ruleText.value !== ruleText.defaultValue;
+    status.textContent = edited ? "有未保存的修改。" : initialStatus;
+    if (edited || rejected) window.addEventListener("beforeunload", warnBeforeLeaving);
     else window.removeEventListener("beforeunload", warnBeforeLeaving);
   };
-  ruleDraft.addEventListener("input", updateDraftState);
-  ruleDraft.form.addEventListener("submit", () => window.removeEventListener("beforeunload", warnBeforeLeaving));
-  window.addEventListener("pageshow", updateDraftState);
-  updateDraftState();
-}
-
-const ruleFormat = document.querySelector("[data-rule-format]");
-if (ruleFormat) {
-  const preview = document.getElementById("rules-preview");
-  const outputs = document.querySelectorAll("[data-rule-output]");
-  const update = () => {
-    preview.value = outputs[ruleFormat.selectedIndex].content.textContent;
-    preview.scrollTop = 0;
-    preview.scrollLeft = 0;
-  };
-  ruleFormat.addEventListener("change", update);
-  update();
+  ruleText.addEventListener("input", updateState);
+  document.addEventListener("submit", (event) => {
+    if (!event.defaultPrevented) window.removeEventListener("beforeunload", warnBeforeLeaving);
+  });
+  window.addEventListener("pageshow", updateState);
+  updateState();
 }
 
 document.querySelectorAll("[data-traffic-plan]").forEach((plan) => {

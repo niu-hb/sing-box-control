@@ -68,9 +68,7 @@ func (u User) proxyAllowed() bool {
 }
 
 type Rules struct {
-	Revision     uint64
 	Published    json.RawMessage
-	Draft        json.RawMessage
 	ProfileTitle string `json:",omitempty"`
 }
 

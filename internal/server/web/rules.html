@@ -2,7 +2,7 @@
 <section id="rules">
 <header class="section-head rules-header">
 <h1>订阅规则</h1>
-<span class="pill">{{if .Rules.Revision}}已发布版本 {{.PublishedVersion}}{{else}}使用内置默认规则{{end}}</span>
+<span class="pill">{{if .CustomRules}}使用自定义规则{{else}}使用内置默认规则{{end}}</span>
 </header>
 <div class="card rules-profile-title">
 <form class="inline" method="post" action="{{.Base}}action">
@@ -11,53 +11,23 @@
 <button name="action" value="rules-profile-title">保存订阅来源</button>
 </form>
 </div>
-<div class="rules-layout">
 <div class="card rules-pane">
-<h2><label for="rules-draft">规则草稿</label></h2>
-<form id="rules-draft-form" method="post" action="{{.Base}}action">
+<h2><label for="rules-text">规则内容（JSON）</label></h2>
+<form id="rules-form" method="post" action="{{.Base}}action">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<textarea id="rules-draft" name="rules" rows="24" spellcheck="false" aria-describedby="rules-draft-state"{{if .DraftRejected}} data-rejected{{end}}>
-{{.Draft}}</textarea>
+<textarea id="rules-text" name="rules" rows="24" spellcheck="false" aria-describedby="rules-state"{{if .RulesRejected}} data-rejected{{end}}>
+{{.RuleText}}</textarea>
 </form>
 <div class="rules-editor-actions">
-<p id="rules-draft-state" class="subtext" role="status">{{if .DraftRejected}}本次保存失败，输入已保留。{{else if .DraftDigest}}草稿已保存，可以发布。{{else}}保存草稿后即可发布。{{end}}</p>
+<p id="rules-state" class="subtext" role="status">{{if .RulesRejected}}本次保存失败，输入已保留，线上规则未变。{{else}}保存后立即生效，客户端下次刷新订阅时更新。{{end}}</p>
 <div class="action-row">
-<button form="rules-draft-form" class="primary" name="action" value="rules-draft">校验并保存草稿</button>
-<form method="post" action="{{.Base}}action">
+<button form="rules-form" class="primary" name="action" value="rules-save">校验并保存</button>
+{{if .CustomRules}}<form method="post" action="{{.Base}}action">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<input type="hidden" name="draft_digest" value="{{.DraftDigest}}">
-<button name="action" value="rules-publish" data-rule-publish{{if .DraftDigest}} data-draft-saved{{end}}{{if or (not .DraftDigest) .DraftRejected}} disabled{{end}} data-confirm="发布已保存草稿，更新所有用户的订阅规则？">发布草稿</button>
-</form>
-</div>
-</div>
-</div>
-<div class="card rules-pane">
-<div class="rules-preview-header">
-<h2><label for="rules-preview">{{if .DraftDigest}}已保存草稿预览{{else}}内置默认规则预览{{end}}</label></h2>
-{{if .RulePreview}}<select aria-label="预览格式" data-rule-format aria-controls="rules-preview">
-{{range $index, $output := .RulePreview}}<option value="{{$index}}">{{$output.Format}}</option>{{end}}
-</select>{{end}}
-</div>
-<textarea id="rules-preview" rows="24" spellcheck="false" readonly>{{if .RulePreview}}{{(index .RulePreview 0).Body}}{{else}}校验并保存草稿后即可查看预览。{{end}}</textarea>
-{{range $index, $output := .RulePreview}}<template data-rule-output="{{$index}}">{{$output.Body}}</template>{{end}}
-</div>
-</div>
-<details id="rules-history" class="card rules-history"{{if .Comparison}} open{{end}}>
-<summary>历史版本与恢复</summary>
-<div class="rules-history-actions">
-{{if .RuleHistory}}<form class="inline" method="get" action="{{.Base}}rules#rules-history">
-<label>历史版本（时间按 UTC）<select name="compare" required>{{template "version-options" versions .RuleHistory .Comparison}}</select></label>
-<button>查看差异</button>
+<button name="action" value="rules-default" data-confirm="恢复为内置默认规则？当前自定义规则会被删除。">恢复默认</button>
 </form>{{end}}
-<form method="post" action="{{.Base}}action">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<button name="action" value="rules-default" data-confirm="将内置默认规则发布为新版本，并保留当前草稿？">发布内置默认</button>
-</form>
 </div>
-{{with .Comparison}}{{template "version-diff" .}}{{if .Changes}}<form method="post" action="{{$.Base}}action">
-<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="revision" value="{{.Version.Revision}}">
-<button name="action" value="rules-revert" data-confirm="将所选版本发布为新版本，并用它替换当前草稿？">恢复并发布此版本</button>
-</form>{{end}}{{end}}
-</details>
+</div>
+</div>
 </section>
 {{end}}

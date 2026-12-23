@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"sing-box-control/internal/core"
-	"sing-box-control/internal/subscription"
 )
 
 type nodeView struct {
@@ -49,10 +47,8 @@ type pageView struct {
 	QuotaPause                                            *quotaPauseConfirmation
 	RejectedBatches                                       []rejectedBatchView
 	PendingBatches                                        int
-	RulePreview                                           []policyOutput
 	Page                                                  panelPage
 	Navigation                                            []panelPage
-	UserHistory                                           []historyVersion
 	Week, ProxyWeek                                       []trafficDay
 	NetTotal, ProxyTotal                                  [2]uint64
 	UserCount                                             int
@@ -61,7 +57,6 @@ type pageView struct {
 	QuotaDefaultStart, QuotaDefaultEnd, DefaultQuotaLabel string
 	DefaultQuotaBytes                                     uint64
 	NewUserPlan                                           trafficPlan
-	RuleHistory                                           []historyVersion
 	PendingNodes                                          int
 	CertificateWarning                                    string
 	Groups                                                []groupView
@@ -77,13 +72,10 @@ type pageView struct {
 	Users                                                 []userView
 	Online                                                int
 	Rules                                                 Rules
-	Draft, DraftDigest                                    string
-	DraftRejected                                         bool
+	RuleText                                              string
+	CustomRules, RulesRejected                            bool
 	Audit                                                 []string
 	Logins                                                []loginRecord
-	CompareRevision                                       string
-	Comparison                                            *versionComparison
-	PublishedVersion                                      string
 }
 
 func (s *Server) totals() (map[string][2]uint64, map[string][2]uint64, error) {
@@ -141,7 +133,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 			result.Notice = "数据暂不可用，操作未完成"
 		}
 		errors.As(err, &result.QuotaPause)
-		if act == "rules-draft" {
+		if act == "rules-save" {
 			draft := r.PostForm.Get("rules")
 			result.RuleDraft = &draft
 		}
@@ -167,7 +159,6 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 		log.Printf("panel action %q: %v", act, err)
 		return "", "", errors.New("数据暂不可用")
 	}
-	previousPolicies, previousRules := userPolicies(m), m.Rules.Revision
 	var secret, extra string
 	id := form.Get("id")
 	switch act {
@@ -195,20 +186,18 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 		}
 	case "group-create", "group-save", "group-calibrate", "group-delete":
 		err = s.updateGroup(&m, form, act, time.Now().UTC())
-	case "users-revert":
-		err = s.revertUsers(&m, form.Get("revision"))
 	case "rules-profile-title":
 		err = updateProfileTitle(&m, form.Get("profile_title"))
-	case "rules-draft", "rules-publish", "rules-revert", "rules-default":
-		extra, err = s.updateRules(&m, form, act)
+	case "rules-save":
+		err = s.saveRules(&m, []byte(form.Get("rules")))
+	case "rules-default":
+		m.Rules.Published = nil
+		m.log("订阅规则恢复为内置默认")
 	default:
 		return "", "", errors.New("未知操作")
 	}
 	if err != nil {
 		return "", "", err
-	}
-	if !samePolicies(previousPolicies, userPolicies(m)) {
-		extra += policySQL(m, time.Now())
 	}
 	if err = s.db.Write(modelSQL(m) + extra); err != nil {
 		log.Printf("panel action %q: %v", act, err)
@@ -230,9 +219,6 @@ func (s *Server) update(form url.Values, act, operator string) (string, string, 
 			log.Printf("panel action %q: %v", act, err)
 			return "", "", errors.New("已保存，服务器组流量限制将在后台重试更新")
 		}
-	}
-	if strings.HasPrefix(act, "rules-") && act != "rules-draft" && act != "rules-profile-title" && m.Rules.Revision == previousRules {
-		return "内容与当前发布的规则一致，未产生新版本", secret, nil
 	}
 	return "操作已保存", secret, nil
 }
@@ -302,55 +288,13 @@ func (s *Server) updateNode(m *Model, id string, form url.Values, act string) (s
 	return secret, nil
 }
 
-func (s *Server) updateRules(m *Model, form url.Values, act string) (string, error) {
-	var published json.RawMessage
-	switch act {
-	case "rules-draft":
-		raw := []byte(form.Get("rules"))
-		if err := s.validatePolicy(*m, raw); err != nil {
-			return "", err
-		}
-		m.Rules.Draft = raw
-	case "rules-publish":
-		if !hasPolicy(m.Rules.Draft) {
-			return "", errors.New("没有待发布规则")
-		}
-		if !same(core.Digest(string(m.Rules.Draft)), form.Get("draft_digest")) {
-			return "", errors.New("草稿已在其他页面更新，请查看最新预览后再发布")
-		}
-		if err := s.validatePolicy(*m, m.Rules.Draft); err != nil {
-			return "", err
-		}
-		published = append(json.RawMessage(nil), m.Rules.Draft...)
-	case "rules-default":
-		published = subscription.Default()
-	case "rules-revert":
-		version, err := s.findVersion(ruleHistoryBucket, form.Get("revision"))
-		if err != nil {
-			return "", err
-		}
-		var old json.RawMessage
-		if _, err := s.db.Get(ruleHistoryBucket, revisionKey(version.Revision), &old); err != nil {
-			return "", err
-		}
-		if err := s.validatePolicy(*m, old); err != nil {
-			return "", err
-		}
-		published = old
-		m.Rules.Draft = old
-		act += " " + version.Title()
+func (s *Server) saveRules(m *Model, raw []byte) error {
+	if err := s.validatePolicy(*m, raw); err != nil {
+		return err
 	}
-	if published != nil && publishedUnchanged(*m, published) {
-		return "", nil
-	}
-	m.log("更新订阅规则 " + act)
-	if published == nil {
-		return "", nil
-	}
-	m.Rules.Published = published
-	m.Rules.Revision++
-	return core.Put(ruleHistoryBucket, revisionKey(m.Rules.Revision), m.Rules.Published) +
-		versionLabelSQL(ruleHistoryBucket, m.Rules.Revision, time.Now()), nil
+	m.Rules.Published = raw
+	m.log("更新订阅规则")
+	return nil
 }
 
 func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
