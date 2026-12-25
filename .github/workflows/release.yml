@@ -73,6 +73,8 @@ jobs:
           done
           cp install.sh dist/
           git archive --format=tar.gz --prefix=sing-box-control/ "$GITHUB_SHA" > dist/sbc-core-build-source.tar.gz
+          # The builds never compile test files, so only the source archive could carry them.
+          if tar -tzf dist/sbc-core-build-source.tar.gz | grep '_test[.]go$'; then exit 1; fi
           (cd dist && sha256sum sing-box-control-linux-*.tar.gz sbc-core-build-source.tar.gz install.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:

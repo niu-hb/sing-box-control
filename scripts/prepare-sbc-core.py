@@ -109,6 +109,8 @@ def main(root):
         dest = root / 'internal' / name
         dest.mkdir(parents=True, exist_ok=True)
         for file in (SOURCE / 'internal' / name).glob('*.go'):
+            if file.name.endswith('_test.go'):
+                continue
             dest.joinpath(file.name).write_text(file.read_text(encoding='utf-8').replace('sing-box-control/internal/', UPSTREAM + '/internal/'), encoding='utf-8', newline='\n')
     target = root / 'cmd/sing-box/sbc_core.go'
     target.write_bytes((SOURCE / 'scripts/sbc-core-hook.go.txt').read_bytes())
