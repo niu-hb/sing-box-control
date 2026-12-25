@@ -8,7 +8,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -103,8 +102,8 @@ func (s *Server) writeSubscription(w http.ResponseWriter, r *http.Request, m Mod
 		return
 	}
 	// Without nodes the proxy group only offers a direct connection. An error keeps
-	// the client on its previous configuration while the nodes are unavailable.
-	if len(items) == 0 && hasAssignedNode(m, u) {
+	// the client from replacing its configuration with one that bypasses the proxy.
+	if len(items) == 0 {
 		http.Error(w, "no available nodes", http.StatusServiceUnavailable)
 		return
 	}
@@ -135,13 +134,6 @@ func (s *Server) writeSubscription(w http.ResponseWriter, r *http.Request, m Mod
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(body)
 	}
-}
-
-func hasAssignedNode(m Model, u User) bool {
-	return slices.ContainsFunc(u.Nodes, func(id string) bool {
-		n, ok := m.Nodes[id]
-		return ok && !n.Archived
-	})
 }
 
 func (s *Server) publishedEndpoints(m Model, u User) ([]subscription.PublishedNode, error) {
