@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.x'
+          go-version: '1.26.12'
           cache: false
       - name: Verify
         run: |
@@ -30,6 +30,8 @@ jobs:
           bash -n install.sh
           bash -n scripts/package-sbc-core.sh
           node --check internal/server/web/panel.js
+      - name: Scan for known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - uses: actions/checkout@v7
         with:
           repository: SagerNet/sing-box
