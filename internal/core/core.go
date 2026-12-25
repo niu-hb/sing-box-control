@@ -99,9 +99,10 @@ func Load(path string, v any) error {
 	return nil
 }
 
+// Decode reads an Agent request. Unknown fields come from an Agent of another
+// version and are ignored, so nodes can be upgraded independently.
 func Decode(w http.ResponseWriter, r *http.Request, v any) error {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
-	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
 		return err
 	}

@@ -85,8 +85,8 @@ func (a *Agent) request(ctx context.Context, route, token string, data, out any)
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("manager %s returned HTTP %d", route, response.StatusCode)
 	}
+	// Unknown fields come from a Control of another version and are ignored.
 	d := json.NewDecoder(io.LimitReader(response.Body, 2<<20))
-	d.DisallowUnknownFields()
 	if err = d.Decode(out); err != nil {
 		return err
 	}
