@@ -25,6 +25,21 @@ const (
 	maxTrafficTotal = 1 << 56
 )
 
+func (s *Server) loadAgentTokens() error {
+	m, err := model(s.db)
+	if err != nil {
+		return err
+	}
+	for _, n := range m.Nodes {
+		for _, hash := range []string{n.TokenHash, n.PendingHash} {
+			if hash != "" {
+				s.agentTokens.Store(hash, struct{}{})
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAttempt(r, "enroll") {
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
@@ -62,6 +77,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		s.agentTokens.Store(core.Digest(token), struct{}{})
 		core.JSON(w, protocol.Identity{ID: id, Token: token})
 		return
 	}
@@ -71,6 +87,11 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 	token := bearer(r)
 	if token == "" {
+		http.Error(w, "invalid credential", http.StatusUnauthorized)
+		return
+	}
+	hash := core.Digest(token)
+	if _, known := s.agentTokens.Load(hash); !known {
 		http.Error(w, "invalid credential", http.StatusUnauthorized)
 		return
 	}
@@ -87,7 +108,6 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	hash := core.Digest(token)
 	for id, n := range m.Nodes {
 		if n.Archived || n.Revoked || (!same(n.TokenHash, hash) && !same(n.PendingHash, hash)) {
 			continue
@@ -135,6 +155,8 @@ func (s *Server) syncAgent(w http.ResponseWriter, r *http.Request) {
 		core.JSON(w, resp)
 		return
 	}
+	// The stored nodes no longer accept this credential, so stop looking it up.
+	s.agentTokens.Delete(hash)
 	http.Error(w, "invalid credential", http.StatusUnauthorized)
 }
 

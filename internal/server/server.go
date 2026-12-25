@@ -80,6 +80,10 @@ type Server struct {
 	actions       map[string]time.Time
 	trusted       []*net.IPNet
 	backupFailed  atomic.Bool
+
+	// agentTokens holds node credential digests, so unknown callers are rejected
+	// without reading the database or waiting for mu.
+	agentTokens sync.Map
 }
 
 func New(config core.ServerConfig, db core.Store) (*Server, error) {
@@ -117,6 +121,9 @@ func New(config core.ServerConfig, db core.Store) (*Server, error) {
 		return nil, err
 	}
 	if err := s.loadSubscriptionEndpoints(); err != nil {
+		return nil, err
+	}
+	if err := s.loadAgentTokens(); err != nil {
 		return nil, err
 	}
 	return s, nil
