@@ -213,7 +213,10 @@ func (s *Server) bootstrap() error {
 	if err != nil {
 		return err
 	}
-	m.Users[id] = User{ID: id, Name: name, Enabled: true, Credentials: encrypted}
+	// Without a plan the user has no active period and cannot connect.
+	var unlimited uint64
+	plan := trafficPlan{Mode: quotaPermanent, QuotaBytes: &unlimited}
+	m.Users[id] = User{ID: id, Name: name, Enabled: true, Credentials: encrypted, TrafficPlan: &plan}
 	m.DefaultUserID = id
 	m.log("创建默认接入用户")
 	return s.db.Write(modelSQL(m))
