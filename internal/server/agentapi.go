@@ -19,6 +19,9 @@ var idPattern = regexp.MustCompile(`^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}
 
 const maxFailureReasonLength = 64
 
+// maxRevision keeps a faulty node from exhausting the shared revision counter.
+const maxRevision = 1 << 53
+
 const (
 	maxTrafficDelta = 1 << 50
 	// vnStat reports lifetime totals, which can exceed any plausible sampling delta.
@@ -311,8 +314,11 @@ func (s *Server) commitReport(m Model, n Node, req protocol.Report) (protocol.Sy
 
 func (s *Server) desiredForReport(m Model, nodeID string) (*protocol.Desired, error) {
 	n := m.Nodes[nodeID]
-	if n.stopWanted() || n.Applied > n.DesiredRevision {
+	if n.stopWanted() {
 		return s.stoppedAuthorization(n), nil
+	}
+	if n.Applied > n.DesiredRevision {
+		return s.supersede(m, n)
 	}
 	if !n.CoreRunning || n.Applied != n.DesiredRevision {
 		return s.desired(m, nodeID)
@@ -324,22 +330,36 @@ func (s *Server) desiredForReport(m Model, nodeID string) (*protocol.Desired, er
 	if err != nil {
 		return nil, err
 	}
-	mismatch := n.Authorization.AppliedDigest != desired.Digest
-	if mismatch != n.AuthorizationMismatch {
-		n.AuthorizationMismatch = mismatch
-		m.Nodes[nodeID] = n
-		if mismatch {
-			m.log(fmt.Sprintf("节点 %s 的授权版本 %d 摘要与管理端不一致，开始重同步", n.DisplayName(), n.Applied))
-		}
-		if err := s.db.Write(modelSQL(m)); err != nil {
-			return nil, err
-		}
+	if n.Authorization.AppliedDigest != desired.Digest {
+		m.log(fmt.Sprintf("节点 %s 的授权版本 %d 摘要与管理端不一致，开始重同步", n.DisplayName(), n.Applied))
+		return s.supersede(m, n)
 	}
-	if mismatch {
-		// Core only accepts a different snapshot at a higher revision while running.
-		return s.stoppedAuthorization(n), nil
+	if n.AuthorizationMismatch {
+		n.AuthorizationMismatch = false
+		m.Nodes[nodeID] = n
+		return nil, s.db.Write(modelSQL(m))
 	}
 	return nil, nil
+}
+
+// supersede issues the stored authorization at a revision above the node's, which
+// a running Core accepts. Restoring an old Control backup therefore does not stop the proxy.
+func (s *Server) supersede(m Model, n Node) (*protocol.Desired, error) {
+	n.AuthorizationMismatch = true
+	latest := max(m.Revision, n.Applied)
+	if latest < maxRevision {
+		m.Revision = latest + 1
+		n.DesiredRevision = m.Revision
+	}
+	m.Nodes[n.ID] = n
+	if err := s.db.Write(modelSQL(m)); err != nil {
+		return nil, err
+	}
+	if latest >= maxRevision {
+		// Only a faulty node reports such a value. Stopping its Core resets the revision.
+		return s.stoppedAuthorization(n), nil
+	}
+	return s.desired(m, n.ID)
 }
 
 func trafficBatchSQL(m Model, nodeID string, b protocol.Batch, now time.Time) string {

@@ -116,7 +116,7 @@ sudo sbc-control restore --input /var/lib/sing-box-control/server/backups/contro
 
 恢复输出到全新目录。`configuration.json` 是原服务配置，`control.db` 是对应服务的状态库。附加文件在 `files/` 下，`included-files.json` 记录包内路径对应的原路径。迁机时按清单将文件部署到目标路径，给 Agent、Core 或 Control 分别设置原服务需要的属主与访问权限，再运行相应的 `check` 命令。接管原节点身份前先停止旧节点。默认安装的管理端备份由 `sbc-control` 账户执行，输出目录和附加文件需要对该账户分别可写和可读。
 
-恢复较早的 Control 备份后，Control 会继续接收流量上报。如果运行中的 Core 授权版本高于管理端目标，或者版本相同但 Agent 上报的授权摘要不同，Control 会让该节点短暂停止 Core 后按恢复出的授权重新启动。重同步期间该节点会暂时从订阅中移除，原有代理连接会断开。
+恢复较早的 Control 备份后，Control 会继续接收流量上报。如果运行中的 Core 授权版本高于管理端目标，或者版本相同但 Agent 上报的授权摘要不同，Control 会以更高的版本重新下发恢复出的授权，Core 不停机，授权未变的用户保持连接。重同步期间该节点会暂时从订阅中移除。
 
 ## 构建
 
