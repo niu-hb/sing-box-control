@@ -261,7 +261,7 @@ func (a *Agent) Status() (map[string]any, error) {
 		"id": id.ID, "version": core.Version, "manager_url": a.Config.ManagerURL,
 		"pending_batches": pending, "last_sync": last, "authorization": ctl.Authorization, "sample": status,
 		"core_online": err == nil, "applied": managed.Revision, "inbounds": managed.Inbounds, "month_traffic": traffic,
-		"desired_revision": desired.Revision,
+		"desired_revision": desired.Revision, "desired_stopped": desired.Stopped,
 	}, nil
 }
 

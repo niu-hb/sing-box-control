@@ -318,7 +318,7 @@ work=$(mktemp -d /var/tmp/sing-box-control-XXXXXX)
 transaction=0
 was_active=0 was_enabled=0 core_was_active=0 core_was_enabled=0 core_was_installed=0 fresh_server_state=0
 rollback_paths=()
-state_database=$state/control.db state_backup= state_saved=0 state_in_use=0 state_saved_at= installed_program_version= role_path_count=0 was_held=0 core_was_held=0
+state_database=$state/control.db state_backup= state_saved=0 state_in_use=0 state_saved_at= installed_program_version= role_path_count=0 was_held=0 core_was_held=0 core_should_run=0
 unit_path=/etc/systemd/system/$unit
 core_unit_path=/etc/systemd/system/$core_unit
 core_policy_path=/etc/polkit-1/rules.d/$core_policy
@@ -390,20 +390,33 @@ hold_dropin() { printf '/etc/systemd/system/%s.d/90-installer-hold.conf' "$1"; }
 install_hold() {
   local dropin
   dropin=$(hold_dropin "$1")
+  # Rewriting it on a full disk would lose a restriction that is still needed.
+  if [[ -e $(hold_marker "$1") && -s $dropin ]]; then return 0; fi
   mkdir -p -- "${dropin%/*}" && printf '[Unit]\nAssertPathExists=!%s\n' "$(hold_marker "$1")" > "$dropin"
 }
-# An empty marker still fits on a full disk.
-hold_service() { : > "$(hold_marker "$1")"; }
-# The loaded condition stays in place until the transaction ends, so holding again needs no reload.
-release_service() { rm -f -- "$(hold_marker "$1")"; }
+# The marker records whether the service was running before the first failed upgrade.
+hold_service() { [[ -e $(hold_marker "$1") ]] || printf '%s\n' "$2" > "$(hold_marker "$1")"; }
+# Renaming keeps the record and needs no space when a rollback holds the service again. The
+# loaded condition stays in place until the transaction ends, so that needs no reload either.
+release_service() { mv -fT -- "$(hold_marker "$1")" "$(hold_marker "$1").released"; }
+hold_again() { [[ -e $(hold_marker "$1") ]] || mv -fT -- "$(hold_marker "$1").released" "$(hold_marker "$1")"; }
 remove_hold() {
-  local dropin
-  dropin=$(hold_dropin "$1")
-  release_service "$1" && rm -f -- "$dropin" && { [[ ! -d ${dropin%/*} ]] || rmdir --ignore-fail-on-non-empty -- "${dropin%/*}"; }
+  local dropin marker
+  dropin=$(hold_dropin "$1") marker=$(hold_marker "$1")
+  rm -f -- "$marker" "$marker.released" && rm -f -- "$dropin" && { [[ ! -d ${dropin%/*} ]] || rmdir --ignore-fail-on-non-empty -- "${dropin%/*}"; } ||
+    { note "$1 的启动限制未能解除，请手动删除 $marker 和 $dropin 并执行 systemctl daemon-reload"; return 1; }
 }
 report_held() {
-  note "$1 未恢复完整，已禁止启动，重启主机后仍有效。修复后依次执行："
-  note "  systemctl daemon-reload && rm $(hold_marker "$1") && systemctl restart $1"
+  local marker restart=
+  marker=$(hold_marker "$1")
+  if [[ ! -e $marker ]]; then
+    note "$1 未恢复完整，且未能设置启动限制 $marker，请勿启动该服务"
+    return 0
+  fi
+  if [[ $(< "$marker") == active ]]; then restart=" && systemctl restart $1"; fi
+  note "$1 未恢复完整，已禁止启动，重启主机后仍有效。修复后执行："
+  note "  systemctl daemon-reload && rm $marker$restart"
+  if [[ -z $restart ]]; then note "  $1 升级前未运行或状态不明，解除后请按管理端的启停要求决定是否启动"; fi
 }
 start_restored() {
   systemctl restart "$1" && sleep 1 && systemctl is-active --quiet "$1" || { note "上一版 $1 启动失败"; return 1; }
@@ -414,13 +427,13 @@ rollback_runtime() {
   if [[ $role == core ]]; then own=skip; fi
   if (( !manage_core )); then core=skip; fi
   # Hold first, as a running Agent could start Core while its files are being restored.
-  if [[ $own == ok ]] && ! hold_service "$unit"; then
+  if [[ $own == ok ]] && ! hold_again "$unit"; then
     own=running
-    note "无法限制 $unit 启动，保留其当前程序、配置和数据"
+    note "无法恢复启动限制 $(hold_marker "$unit")，保留 $unit 当前程序、配置和数据"
   fi
-  if [[ $core == ok ]] && ! hold_service "$core_unit"; then
+  if [[ $core == ok ]] && ! hold_again "$core_unit"; then
     core=running
-    note "无法限制 $core_unit 启动，保留其当前程序和配置"
+    note "无法恢复启动限制 $(hold_marker "$core_unit")，保留 $core_unit 当前程序和配置"
   fi
   if [[ $own == ok && -f $unit_path ]] && ! systemctl stop "$unit"; then
     own=running
@@ -454,14 +467,17 @@ rollback_runtime() {
   # A service held by an earlier failed upgrade was incomplete before this one as well.
   if [[ $own == ok ]] && (( was_held )); then own=broken; fi
   if [[ $core == ok ]] && (( core_was_held )); then core=broken; fi
+  # Likewise, only a restriction added by this upgrade may be lifted for files that stay.
+  if [[ $own == running ]] && (( was_held )); then own=broken; fi
+  if [[ $core == running ]] && (( core_was_held )); then core=broken; fi
   case $core in
     ok) remove_hold "$core_unit" && { (( !core_was_active )) || start_restored "$core_unit"; } || failed=1 ;;
-    running) failed=1; release_service "$core_unit" || true ;;
+    running) failed=1; remove_hold "$core_unit" || true ;;
     broken) failed=1; report_held "$core_unit" ;;
   esac
   case $own in
     ok) remove_hold "$unit" && { (( !was_active )) || start_restored "$unit"; } || failed=1 ;;
-    running) failed=1; release_service "$unit" || true ;;
+    running) failed=1; remove_hold "$unit" || true ;;
     broken) failed=1; report_held "$unit" ;;
   esac
   systemctl daemon-reload || failed=1
@@ -520,8 +536,20 @@ drop_new_holds() {
   if [[ $role != core ]] && (( !was_held )); then remove_hold "$unit" || true; fi
   if (( manage_core && !core_was_held )); then remove_hold "$core_unit" || true; fi
 }
+# Control may have stopped the node while an earlier failed upgrade held Core.
+core_stop_requested() {
+  local agent=$bin_dir/sbc-agent agent_conf=/etc/sing-box-control/agent.json saved
+  [[ -x $agent && -f $agent_conf ]] && saved=$(runuser -u sbc-agent -- "$agent" --config "$agent_conf" status) &&
+    grep -Eq '"desired_stopped":true[,}]' <<< "$saved"
+}
+abort_transaction() {
+  transaction=0
+  drop_new_holds
+  systemctl daemon-reload || true
+  fail "$1，未做任何更改"
+}
 begin_transaction() {
-  local path i
+  local path i held_state
   if [[ $role != core ]]; then rollback_paths=("$conf" "$bin_dir/$binary" "$unit_path" "$command_path"); fi
   if [[ $role == agent ]]; then rollback_paths+=("$agent_ca"); fi
   role_path_count=${#rollback_paths[@]}
@@ -544,21 +572,37 @@ begin_transaction() {
   held_units=()
   if [[ $role != core ]]; then held_units+=("$unit"); fi
   if (( manage_core )); then held_units+=("$core_unit"); fi
-  # A service that an earlier failed upgrade left on hold is started once this one completes.
-  if [[ $role != core && -e $(hold_marker "$unit") ]]; then was_held=1 was_active=1; fi
-  if (( manage_core )) && [[ -e $(hold_marker "$core_unit") ]]; then core_was_held=1 core_was_active=1; fi
-  for path in "${held_units[@]}"; do
-    install_hold "$path" || { drop_new_holds; fail "无法为 $path 设置启动限制，未做任何更改"; }
-  done
-  systemctl daemon-reload || { drop_new_holds; fail 'systemctl daemon-reload 失败，未做任何更改'; }
-  transaction=1
-  for path in "${held_units[@]}"; do hold_service "$path"; done
-  # Stop only the services whose executables are being replaced.
-  if (( was_active )) && ! systemctl stop "$unit"; then
-    transaction=0
-    drop_new_holds
-    fail "无法停止 $unit，未做任何更改"
+  if [[ $role != core && -e $(hold_marker "$unit") ]]; then was_held=1; fi
+  if (( manage_core )); then
+    # A Core that was stopped before the upgrade stays stopped, so a requested shutdown holds.
+    if (( core_was_active || !core_was_installed )); then core_should_run=1; fi
+    if [[ -e $(hold_marker "$core_unit") ]]; then
+      # Only the first upgrade that failed saw the state to return to.
+      core_was_held=1 core_should_run=0
+      held_state=$(< "$(hold_marker "$core_unit")")
+      if [[ $held_state == active ]]; then
+        if ! core_stop_requested; then core_should_run=1; fi
+      elif [[ $held_state != inactive ]]; then
+        note "$(hold_marker "$core_unit") 未记录升级前的状态，$core_unit 升级后保持停止，请核对管理端的启停要求"
+      fi
+    fi
   fi
+  for path in "${held_units[@]}"; do
+    install_hold "$path" || abort_transaction "无法写入 $(hold_dropin "$path")"
+  done
+  systemctl daemon-reload || abort_transaction 'systemctl daemon-reload 失败'
+  transaction=1
+  for path in "${held_units[@]}"; do
+    held_state=inactive
+    if [[ $path == "$core_unit" ]]; then
+      if (( core_should_run )); then held_state=active; fi
+    elif (( was_active )); then
+      held_state=active
+    fi
+    hold_service "$path" "$held_state" || abort_transaction "无法设置启动限制 $(hold_marker "$path")"
+  done
+  # Stop only the services whose executables are being replaced.
+  if (( was_active )) && ! systemctl stop "$unit"; then abort_transaction "无法停止 $unit"; fi
   if (( core_was_active )); then systemctl stop "$core_unit"; fi
   save_state
 }
@@ -784,8 +828,7 @@ if (( agent_only )); then agent_start_ns=$(date +%s%N); fi
 if (( manage_core )); then
   systemctl enable "$core_unit" || fail 'Core 服务启用失败'
   release_service "$core_unit"
-  # A Core that was stopped before the upgrade stays stopped, so a requested shutdown holds.
-  if (( core_was_active || !core_was_installed )); then
+  if (( core_should_run )); then
     systemctl restart "$core_unit" || fail 'Core 服务启动失败'
   fi
 fi
@@ -803,7 +846,7 @@ if [[ $role == server ]]; then
   done
 fi
 if [[ $role != core ]] && ! systemctl is-active --quiet "$unit"; then fail '服务启动验收失败'; fi
-if (( manage_core && (core_was_active || !core_was_installed) )); then
+if (( core_should_run )); then
   systemctl is-active --quiet "$core_unit" || fail 'Core 服务启动验收失败'
 fi
 # Only expect an authorization that the Agent already holds, as Control may be unreachable.
@@ -812,7 +855,7 @@ core_recovered() {
   (( managed )) && grep -Eq '"desired_revision":[1-9]' <<< "$1" || return 0
   grep -Eq '"applied":[1-9]' <<< "$1"
 }
-if [[ $role == agent ]] && (( core_was_active )); then
+if [[ $role == agent ]] && (( core_should_run && core_was_installed )); then
   deadline=$((SECONDS + 60))
   while :; do
     if systemctl is-active --quiet "$core_unit" && agent_status=$(as_role status) &&
@@ -857,7 +900,7 @@ if (( agent_only )); then
 fi
 if [[ $role != core ]]; then as_role status; fi
 transaction=0
-for path in "${held_units[@]}"; do remove_hold "$path" || note "启动限制未能清理：$(hold_dropin "$path")"; done
+for path in "${held_units[@]}"; do remove_hold "$path" || true; done
 systemctl daemon-reload || note 'systemctl daemon-reload 失败，请稍后手动执行'
 if [[ ! -f $state/identity.json ]] && (( managed && interactive && !agent_only )); then
   printf '%s\n' '节点已安装。取得票据后运行 sudo sbc-agent enroll，并从标准输入提供票据。'
