@@ -310,6 +310,7 @@ work=$(mktemp -d)
 transaction=0
 was_active=0 was_enabled=0 core_was_active=0 core_was_enabled=0 core_was_installed=0 fresh_server_state=0
 rollback_paths=()
+state_database=$state/control.db state_backup= state_saved=0
 unit_path=/etc/systemd/system/$unit
 core_unit_path=/etc/systemd/system/$core_unit
 core_policy_path=/etc/polkit-1/rules.d/$core_policy
@@ -333,6 +334,14 @@ rollback_runtime() {
       rm -f -- "$path" || failed=1
     fi
   done
+  # A newer program may already have changed the schema. Its journal must not be
+  # replayed into the restored database.
+  if (( state_saved )); then
+    rm -f -- "$state_database" "$state_database-journal" || failed=1
+    for path in "$state_backup"/control.db*; do
+      mv -f -- "$path" "$state/" || failed=1
+    done
+  fi
   # Leftover administrator or listener settings would block or override a retried first install.
   if (( fresh_server_state )); then find "$state" -xdev -mindepth 1 -delete || failed=1; fi
   rm -f -- "$bin_dir/$binary.new" || failed=1
@@ -347,19 +356,34 @@ cleanup() {
   trap - EXIT
   if (( transaction )); then
     if rollback_runtime; then
-      printf '%s\n' '部署未完成，上一版程序和服务配置已恢复。' >&2
+      printf '%s\n' '部署未完成，上一版程序、服务配置和已有数据已恢复。' >&2
     else
       printf '自动回滚未完整完成，备份保留在 %s\n' "$work/rollback" >&2
+      if (( state_saved )); then printf '数据库备份保留在 %s\n' "$state_backup" >&2; fi
       exit 1
     fi
   fi
   rm -rf -- "$work"
+  if [[ -n $state_backup ]]; then rm -rf -- "$state_backup"; fi
   exit "$result"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+save_state() {
+  local path
+  [[ $role != core && -e $state_database ]] || return 0
+  # Keep the copy on the same filesystem, as the database can be too large for a memory-backed /tmp.
+  state_backup=$(mktemp -d "${state%/*}/.upgrade-$role-XXXXXX")
+  for path in "$state_database" "$state_database-journal"; do
+    if [[ -e $path || -L $path ]]; then
+      [[ -f $path && ! -L $path ]] || fail "状态数据库须为普通文件：$path"
+      cp -a -- "$path" "$state_backup/" || fail '无法备份状态数据库，请检查磁盘空间'
+    fi
+  done
+  state_saved=1
+}
 begin_transaction() {
   local path i
   rollback_paths=("$conf" "$bin_dir/$binary" "$unit_path" "$command_path")
@@ -382,6 +406,7 @@ begin_transaction() {
   # Stop only the services whose executables are being replaced.
   if (( was_active )); then systemctl stop "$unit"; fi
   if (( core_was_active )); then systemctl stop "$core_unit"; fi
+  save_state
 }
 stage_archive() {
   local prefix="sing-box-control-linux-$arch" asset base hash listing entry

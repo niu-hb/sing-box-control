@@ -90,6 +90,9 @@ func run(args []string) error {
 		}
 		return core.BackupCommand(db, c.DataDir, *file, includes, args[1:])
 	}
+	if args[0] == "check" {
+		return check(c)
+	}
 	db, err := core.Open(c.DataDir, c.SQLite)
 	if err != nil {
 		return err
@@ -101,8 +104,6 @@ func run(args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	switch args[0] {
-	case "check":
-		return nil
 	case "status":
 		data, err := a.Status()
 		if err != nil {
@@ -120,6 +121,19 @@ func run(args []string) error {
 		return a.Run(ctx)
 	}
 	return errors.New("unknown command; see help")
+}
+
+// check runs before an upgrade commits, so it must not migrate the database.
+func check(c core.AgentConfig) error {
+	db, exists, err := core.Existing(c.DataDir, c.SQLite)
+	if err != nil {
+		return err
+	}
+	if _, err := agent.New(c, db); err != nil || !exists {
+		return err
+	}
+	_, err = db.Rows("local", 1)
+	return err
 }
 
 func configure(file string, c core.AgentConfig, args []string) error {

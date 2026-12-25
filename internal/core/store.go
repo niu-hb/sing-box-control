@@ -45,6 +45,20 @@ func StateStore(dir, binary string) Store {
 	return s
 }
 
+// Existing returns the state database without creating it or changing its schema.
+// It reports false when the service has not stored anything yet.
+func Existing(dir, binary string) (Store, bool, error) {
+	s := StateStore(dir, binary)
+	info, err := os.Stat(s.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, false, nil
+	}
+	if err != nil {
+		return s, false, err
+	}
+	return s, info.Size() > 0, nil
+}
+
 func Open(dir, binary string) (Store, error) {
 	s := StateStore(dir, binary)
 	if err := os.MkdirAll(dir, 0700); err != nil {

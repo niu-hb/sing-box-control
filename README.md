@@ -14,7 +14,7 @@ sudo bash install.sh
 
 终端菜单可以选管理端、代理节点、同机部署或仅安装 Core。同机部署会先安装 Control，再安装 Agent 和 Core，节点注册票据可从刚安装的管理面板获取，也可留空稍后注册。安装器使用同目录文件校验并安装。节点需要 systemd 和 polkit，首次安装节点请准备自己的 sing-box JSON 配置。安装使用带 `sudo` 的运维账户，服务账户由脚本创建。
 
-下载新包后，可在菜单选择「升级已安装角色」，也可运行 `sudo bash install.sh upgrade` 自动识别角色。升级使用包内版本和现有服务配置。同机升级按 Control、Agent/Core 的顺序执行。
+下载新包后，可在菜单选择「升级已安装角色」，也可运行 `sudo bash install.sh upgrade` 自动识别角色。升级使用包内版本和现有服务配置。同机升级按 Control、Agent/Core 的顺序执行。替换程序前，安装器会停止服务并复制状态数据库，升级失败时连同程序和配置一起还原，状态目录所在磁盘需要留出一份数据库的空间。
 
 同一主次版本内只更新 Agent 时，可选择「仅升级 Agent」，或执行 `sudo bash install.sh upgrade agent --agent-only`。安装器验收新 Agent 的上报和原有 Core 的连接状态，验收失败时回滚 Agent。
 

@@ -88,6 +88,9 @@ func run(args []string) error {
 		}
 		return core.BackupCommand(server.BackupStore(c), c.DataDir, *configFile, includes, args[1:])
 	}
+	if args[0] == "check" {
+		return check(c)
+	}
 	db, err := core.Open(c.DataDir, c.SQLite)
 	if err != nil {
 		return err
@@ -124,13 +127,10 @@ func run(args []string) error {
 			return exec.Command("systemctl", "restart", serviceUnit).Run()
 		}
 		return nil
-	case "status", "check", "run":
+	case "status", "run":
 		access, err := server.AccessSetup(c)
 		if err != nil {
 			return err
-		}
-		if args[0] == "check" {
-			return server.CheckState(db)
 		}
 		if args[0] == "status" {
 			if err := server.CheckInitialized(db); err != nil {
@@ -154,6 +154,18 @@ func run(args []string) error {
 		return service.Run(ctx, access, *configFile)
 	}
 	return errors.New("unknown command; see help")
+}
+
+// check runs before an upgrade commits, so it must not migrate the database.
+func check(c core.ServerConfig) error {
+	if _, err := server.AccessSetup(c); err != nil {
+		return err
+	}
+	db, exists, err := core.Existing(c.DataDir, c.SQLite)
+	if err != nil || !exists {
+		return err
+	}
+	return server.CheckState(db)
 }
 
 func account(db core.Store, args []string, reset bool) error {
