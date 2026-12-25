@@ -126,4 +126,4 @@ sudo sbc-control restore --input /var/lib/sing-box-control/server/backups/contro
 
 ## 构建
 
-本仓库的 `go test ./...` 和 `go vet ./...` 检查 Control、Agent 和 Core 公共逻辑。Core 构建脚本 `scripts/package-sbc-core.sh` 使用仓库指定的 sing-box v1.14.10 提交及其锁定依赖，在临时上游副本内启用本仓库维护的 hooks，并构建 Linux amd64、arm64 二进制。Release 同时发布构建源码和组件包校验值。
+本仓库的 `go test ./...` 和 `go vet ./...` 检查 Control、Agent 和 Core 公共逻辑。Control 的部分用例需要 `sqlite3`，本机未安装时会跳过，CI 中缺少则失败。测试代码不进入发布的组件包和构建源码包。Core 构建脚本 `scripts/package-sbc-core.sh` 使用仓库指定的 sing-box v1.14.10 提交及其锁定依赖，在临时上游副本内启用本仓库维护的 hooks，并构建 Linux amd64、arm64 二进制。Release 同时发布构建源码和组件包校验值。
