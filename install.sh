@@ -609,6 +609,15 @@ if (( manage_core )); then
 fi
 if [[ $role != core ]] && { ! systemctl enable "$unit" || ! systemctl start "$unit"; }; then fail '服务启动失败'; fi
 sleep 1
+if [[ $role == server ]]; then
+  # Control writes this file once it listens, and systemd removes it when the service stops.
+  listen_timeout=30
+  deadline=$((SECONDS + listen_timeout))
+  until [[ -s /run/$binary/status.json ]]; do
+    if (( SECONDS >= deadline )); then fail '管理端未能开始监听，请查看 sbc-control 日志'; fi
+    sleep 1
+  done
+fi
 if [[ $role != core ]] && ! systemctl is-active --quiet "$unit"; then fail '服务启动验收失败'; fi
 if (( manage_core && (core_was_active || !core_was_installed) )); then
   systemctl is-active --quiet "$core_unit" || fail 'Core 服务启动验收失败'
@@ -630,6 +639,9 @@ if [[ $role == agent ]] && (( core_was_active )); then
 fi
 if (( agent_only )); then
   agent_sync_timeout=60
+  # An Agent that has not enrolled yet cannot report.
+  enrolled=0
+  if (( managed )) && [[ -f $state/identity.json ]]; then enrolled=1; fi
   deadline=$((SECONDS + agent_sync_timeout))
   while :; do
     agent_ready=0 agent_reported=0
@@ -641,7 +653,7 @@ if (( agent_only )); then
       if (( retained_core_pid == 0 )) || core_recovered "$agent_status"; then agent_ready=1; fi
       last_sync=$(sed -n 's/.*"last_sync":"\([^"]*\)".*/\1/p' <<< "$agent_status")
     fi
-    if (( !managed )) || { [[ -n $last_sync ]] && last_sync_ns=$(date -d "$last_sync" +%s%N) && (( last_sync_ns >= agent_start_ns )); }; then
+    if (( !enrolled )) || { [[ -n $last_sync ]] && last_sync_ns=$(date -d "$last_sync" +%s%N) && (( last_sync_ns >= agent_start_ns )); }; then
       agent_reported=1
     fi
     if (( agent_ready && agent_reported )); then break; fi
@@ -653,6 +665,7 @@ if (( agent_only )); then
     fi
     sleep 2
   done
+  if (( managed && !enrolled )); then printf '%s\n' 'Agent 已升级，节点尚未注册。' >&2; fi
   if (( retained_core_pid > 0 )); then
     [[ $(systemctl show -p MainPID --value "$core_unit") == "$retained_core_pid" ]] || fail '仅升级 Agent 期间 Core 进程发生变化'
   fi
