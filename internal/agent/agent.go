@@ -97,13 +97,6 @@ func (a *Agent) request(ctx context.Context, route, token string, data, out any)
 }
 
 func (a *Agent) Run(ctx context.Context) error {
-	if _, err := a.identity(); errors.Is(err, os.ErrNotExist) && a.Config.Managed() && a.Config.TicketFile != "" {
-		if err = a.Enroll(ctx, a.Config.TicketFile); err != nil {
-			return err
-		}
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
 	return a.runManaged(ctx)
 }
 
@@ -130,6 +123,12 @@ func (a *Agent) collectLoop(ctx context.Context) {
 
 func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 	id, err := a.identity()
+	if errors.Is(err, os.ErrNotExist) && a.Config.TicketFile != "" {
+		// Enroll here so that an unreachable Control only delays registration.
+		if err = a.Enroll(ctx, a.Config.TicketFile); err == nil {
+			id, err = a.identity()
+		}
+	}
 	if err != nil {
 		return false, err
 	}
@@ -245,6 +244,10 @@ func (a *Agent) Status() (map[string]any, error) {
 	if _, err := a.DB.Get("local", "core_control", &ctl); err != nil {
 		return nil, err
 	}
+	var desired protocol.Desired
+	if _, err := a.DB.Get("local", "core_desired", &desired); err != nil {
+		return nil, err
+	}
 	traffic, err := a.monthTraffic(time.Now().UTC())
 	if err != nil {
 		return nil, err
@@ -258,6 +261,7 @@ func (a *Agent) Status() (map[string]any, error) {
 		"id": id.ID, "version": core.Version, "manager_url": a.Config.ManagerURL,
 		"pending_batches": pending, "last_sync": last, "authorization": ctl.Authorization, "sample": status,
 		"core_online": err == nil, "applied": managed.Revision, "inbounds": managed.Inbounds, "month_traffic": traffic,
+		"desired_revision": desired.Revision,
 	}, nil
 }
 

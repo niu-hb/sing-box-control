@@ -8,6 +8,7 @@ sudo bash install.sh server|agent|core [选项]
 sudo bash install.sh                  # 从终端选择安装角色
 sudo bash install.sh both [选项]
 sudo bash install.sh upgrade [server|agent|both|core] [选项]
+                           upgrade core 只更新 Core，不要求 Agent 或管理端可用
   --agent-only             仅用于 upgrade agent，保持现有 Core 运行
   --repo OWNER/REPO        从 GitHub Release 下载，或使用 --bundle 本地压缩包
   --bundle FILE            读取发布包，同时要求 --checksums FILE
@@ -107,14 +108,20 @@ case $role in
       installed_role server && installed_role agent || fail '同机升级需要已安装管理端和代理节点'
       action=(upgrade)
     fi
-    bash "$installer_path" "${action[@]}" server "$@"
-    if (( !check_only )); then
+    # A failed Control must not hold back the node on the same host.
+    server_result=0
+    bash "$installer_path" "${action[@]}" server "$@" || server_result=$?
+    if (( server_result >= 128 )); then exit "$server_result"; fi
+    if (( server_result )); then printf '%s\n' '管理端操作失败，继续处理节点。' >&2; fi
+    if (( !check_only && !server_result )); then
       installed_version=$(/usr/local/lib/sing-box-control/sbc-control version)
       if [[ $installed_version =~ $version_pattern ]]; then set -- "$@" --version "$installed_version"; fi
     fi
     if ! bash "$installer_path" "${action[@]}" agent "$@"; then
+      (( !server_result )) || fail '管理端和节点操作均失败。'
       fail '节点操作失败，管理端已完成。可单独重新执行节点操作。'
     fi
+    (( !server_result )) || fail '管理端操作失败，节点已完成。可单独重新执行管理端操作。'
     exit 0 ;;
   -h|--help|help) usage; exit 0 ;;
   *) usage; fail '请指定 server、agent 或 core' ;;
@@ -182,7 +189,7 @@ if (( agent_only )); then
 elif [[ $role != server ]]; then
   manage_core=1
 fi
-if [[ $role == core ]] && installed_role agent; then fail '已安装 Agent，请使用 agent 角色安装或升级'; fi
+if [[ $role == core && $upgrade == 0 ]] && installed_role agent; then fail '已安装 Agent，请使用 agent 角色安装，或用 upgrade core 仅升级 Core'; fi
 
 entries=("$binary" "$unit")
 if (( manage_core )); then entries+=(sbc-core-LICENSE); fi
@@ -347,7 +354,7 @@ rollback_runtime() {
   rm -f -- "$bin_dir/$binary.new" || failed=1
   if (( manage_core )); then rm -f -- "$bin_dir/$core_binary.new" || failed=1; fi
   systemctl daemon-reload || failed=1
-  if (( core_was_active )); then systemctl start "$core_unit" || failed=1; fi
+  if (( core_was_active )); then systemctl restart "$core_unit" || failed=1; fi
   if (( was_active )); then systemctl start "$unit" || failed=1; fi
   return "$failed"
 }
@@ -585,7 +592,9 @@ if [[ -n $password ]]; then
   unset password
 fi
 if [[ -n $ticket ]]; then
-  if ! printf '%s\n' "$ticket" | as_role enroll; then fail '节点注册失败'; fi
+  if ! printf '%s\n' "$ticket" | as_role enroll; then
+    printf '%s\n' '节点注册失败，其余部署继续。管理端恢复后执行 sudo sbc-agent enroll 并重启 sbc-agent.service。' >&2
+  fi
   unset ticket
 fi
 systemctl daemon-reload
@@ -594,7 +603,8 @@ if (( manage_core )); then
   systemctl enable "$core_unit" || fail 'Core 服务启用失败'
   # A Core that was stopped before the upgrade stays stopped, so a requested shutdown holds.
   if (( core_was_active || !core_was_installed )); then
-    systemctl start "$core_unit" || fail 'Core 服务启动失败'
+    # A running Agent may have started the old program again since it was stopped.
+    systemctl restart "$core_unit" || fail 'Core 服务启动失败'
   fi
 fi
 if [[ $role != core ]] && { ! systemctl enable "$unit" || ! systemctl start "$unit"; }; then fail '服务启动失败'; fi
@@ -603,14 +613,17 @@ if [[ $role != core ]] && ! systemctl is-active --quiet "$unit"; then fail '服�
 if (( manage_core && (core_was_active || !core_was_installed) )); then
   systemctl is-active --quiet "$core_unit" || fail 'Core 服务启动验收失败'
 fi
-# Core serves its own configured users until Control has authorized it.
-core_ready='"core_online":true[,}]'
-if [[ -f $state/identity.json ]] && (( managed )); then core_ready='"applied":[1-9][0-9]*[,}]'; fi
+# Only expect an authorization that the Agent already holds, as Control may be unreachable.
+core_recovered() {
+  grep -Eq '"core_online":true[,}]' <<< "$1" || return 1
+  (( managed )) && grep -Eq '"desired_revision":[1-9]' <<< "$1" || return 0
+  grep -Eq '"applied":[1-9]' <<< "$1"
+}
 if [[ $role == agent ]] && (( core_was_active )); then
   deadline=$((SECONDS + 60))
   while :; do
     if systemctl is-active --quiet "$core_unit" && agent_status=$(as_role status) &&
-       grep -Eq "$core_ready" <<< "$agent_status"; then break; fi
+       core_recovered "$agent_status"; then break; fi
     if (( SECONDS >= deadline )); then fail '升级前运行的 Core 未恢复'; fi
     sleep 2
   done
@@ -618,22 +631,25 @@ fi
 if (( agent_only )); then
   agent_sync_timeout=60
   deadline=$((SECONDS + agent_sync_timeout))
-  agent_reported=0
   while :; do
+    agent_ready=0 agent_reported=0
     if (( retained_core_pid > 0 )); then
       [[ $(systemctl show -p MainPID --value "$core_unit") == "$retained_core_pid" ]] || fail '仅升级 Agent 期间 Core 进程发生变化'
     fi
     last_sync=
     if agent_status=$(as_role status); then
+      if (( retained_core_pid == 0 )) || core_recovered "$agent_status"; then agent_ready=1; fi
       last_sync=$(sed -n 's/.*"last_sync":"\([^"]*\)".*/\1/p' <<< "$agent_status")
     fi
     if (( !managed )) || { [[ -n $last_sync ]] && last_sync_ns=$(date -d "$last_sync" +%s%N) && (( last_sync_ns >= agent_start_ns )); }; then
       agent_reported=1
-      if (( retained_core_pid == 0 )) || { grep -Eq '"core_online":true[,}]' <<< "$agent_status" && grep -Eq "$core_ready" <<< "$agent_status"; }; then break; fi
     fi
+    if (( agent_ready && agent_reported )); then break; fi
     if (( SECONDS >= deadline )); then
-      if (( agent_reported )); then fail '新 Agent 已启动，但 Core 未就绪'; fi
-      fail '升级后的 Agent 未成功上报'
+      (( agent_ready )) || fail '新 Agent 已启动，但本机状态或 Core 未就绪'
+      # Control may be down. The new Agent keeps retrying and holds the traffic locally.
+      printf '%s\n' 'Agent 已升级，但尚未成功上报。请检查管理端和 sbc-agent 日志。' >&2
+      break
     fi
     sleep 2
   done
