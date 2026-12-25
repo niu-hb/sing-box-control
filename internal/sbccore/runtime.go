@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"log"
 	"maps"
 	"slices"
 	"strconv"
@@ -36,6 +37,8 @@ type Runtime struct {
 	ports        map[string]uint16
 	grants       map[string]map[string]string
 	users        []string
+	unsaved      bool
+	stale        bool
 	sessions     map[*session]bool
 	counters     map[string]*Counters
 	counterOrder []*Counters
@@ -83,7 +86,7 @@ func (r *Runtime) Status() protocol.CoreStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return protocol.CoreStatus{Generation: r.generation, Version: r.version, Revision: r.revision, Digest: r.digest,
-		Inbounds: maps.Clone(r.inbounds), Ports: maps.Clone(r.ports), Users: slices.Clone(r.users)}
+		Inbounds: maps.Clone(r.inbounds), Ports: maps.Clone(r.ports), Users: slices.Clone(r.users), Unsaved: r.unsaved, Stale: r.stale}
 }
 
 func credentialKey(kind, value string) (string, bool) {
@@ -102,10 +105,21 @@ func (r *Runtime) Apply(want protocol.CoreAuthorization) error {
 	r.applyMu.Lock()
 	defer r.applyMu.Unlock()
 	changed, err := r.apply(want)
-	if changed {
-		r.save(want)
+	if err != nil {
+		return err
 	}
-	return err
+	// The Agent repeats an unchanged authorization until it has been saved.
+	if changed || r.Status().Unsaved {
+		// The change is already in effect, so a full disk must not reject it.
+		saved, err := r.save(want)
+		if err != nil {
+			log.Printf("save core authorization: %v", err)
+		}
+		r.mu.Lock()
+		r.unsaved, r.stale = !saved, err != nil
+		r.mu.Unlock()
+	}
+	return nil
 }
 
 func (r *Runtime) apply(want protocol.CoreAuthorization) (bool, error) {

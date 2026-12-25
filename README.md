@@ -18,7 +18,7 @@ sudo bash install.sh
 
 同一主次版本内只更新 Agent 时，可选择「仅升级 Agent」，或执行 `sudo bash install.sh upgrade agent --agent-only`。安装器验收新 Agent 的本机状态和原有 Core 的连接状态，失败时回滚 Agent。管理端不可用导致未能上报时只给出提示。`sudo bash install.sh upgrade core` 只更新 Core，Agent 故障时也可使用。
 
-三个组件可以各自部署、升级和重启。Core 将最近一次授权保存在 `/var/lib/sing-box-control-core/authorization.json`，重启后直接恢复，不依赖 Agent。停机或移除节点时授权会清空。节点改回本机用户独立使用时，先停止 Core 并删除该文件。Agent 保存管理端最近一次的要求，管理端不可用时据此维持 Core。注册失败不影响节点安装，管理端恢复后再执行 `sudo sbc-agent enroll` 并重启 `sbc-agent.service`。
+三个组件可以各自部署、升级和重启。Core 将最近一次授权保存在 `/var/lib/sing-box-control-core/authorization.json`，重启后直接恢复，不依赖 Agent。停机或移除节点时授权会清空，清空后才确认关机。Core 未运行或无法启动时，由一次性任务 `sbc-core-clear.service` 清空，不会启动代理。清空失败时，节点保持「关机待确认」并持续重试。只要节点磁盘可能仍保留已撤销的授权，`/var/lib/sing-box-control/agent/core.blocked` 就会禁止 Core 启动，清除后自动删除。磁盘只读时撤权同样立即生效，运行中的 Core 不受影响，但停止后要等磁盘恢复才能再次启动。弃用 Agent、改为独立使用 Core 时，如有该文件需手动删除。磁盘写满时授权变更立即生效，但已保存的授权会清空，此时 Core 重启后不接受任何用户，直到 Agent 重新下发。节点改回本机用户独立使用时，先停止 Core 并删除该文件。Agent 保存管理端最近一次的要求，管理端不可用时据此维持 Core。注册失败不影响节点安装，管理端恢复后再执行 `sudo sbc-agent enroll` 并重启 `sbc-agent.service`。
 
 | 组件 | 服务账户 | systemd 服务 | 命令入口与程序名 |
 | --- | --- | --- | --- |

@@ -1,0 +1,21 @@
+[Unit]
+Description=Withdraw the saved users of the stopped Sing-box Control proxy core
+# Core must not run meanwhile, as it would save its users again.
+Conflicts=sbc-core.service
+After=sbc-core.service
+
+[Service]
+Type=oneshot
+User=sbc-core
+Group=sbc-core-socket
+UMask=0077
+StateDirectory=sing-box-control-core
+StateDirectoryMode=0700
+# An empty file marks a managed node without users. Emptying it needs no disk space.
+ExecStart=truncate -s 0 /var/lib/sing-box-control-core/authorization.json
+ExecStart=sync /var/lib/sing-box-control-core/authorization.json
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

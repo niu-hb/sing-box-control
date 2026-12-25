@@ -44,7 +44,8 @@ func (r *Runtime) Restore(dir string) {
 
 // Clear withdraws every user and forgets the revision, so that a stopped node stays
 // closed after a reboot and accepts whichever authorization it receives next.
-func (r *Runtime) Clear() {
+// It fails when a restart could still bring the withdrawn users back.
+func (r *Runtime) Clear() error {
 	r.applyMu.Lock()
 	defer r.applyMu.Unlock()
 	r.mu.Lock()
@@ -58,22 +59,40 @@ func (r *Runtime) Clear() {
 	for _, closeSession := range revoked {
 		closeSession()
 	}
-	r.save(protocol.CoreAuthorization{})
+	_, err := r.save(protocol.CoreAuthorization{})
+	r.mu.Lock()
+	r.unsaved, r.stale = false, err != nil
+	r.mu.Unlock()
+	return err
 }
 
-// save only logs failures because an authorization change must take effect even
-// when the disk is full. The Agent applies a newer snapshot again after a restart.
-func (r *Runtime) save(authorization protocol.CoreAuthorization) {
+// save replaces the saved authorization. If that fails, it empties the file instead, which
+// works on a full disk. Core then restarts without users until the Agent returns, rather
+// than with users that were withdrawn. It returns an error only if the old users remain.
+func (r *Runtime) save(authorization protocol.CoreAuthorization) (saved bool, err error) {
 	if r.stateFile == "" {
-		return
+		return true, nil
 	}
 	data, err := json.Marshal(authorization)
 	if err == nil {
 		err = writePrivateFile(r.stateFile, data)
 	}
-	if err != nil {
-		log.Printf("save core authorization: %v", err)
+	if err == nil {
+		return true, nil
 	}
+	if emptyErr := emptyPrivateFile(r.stateFile); emptyErr != nil {
+		return false, errors.Join(err, emptyErr)
+	}
+	log.Printf("core authorization not saved, emptied the saved one: %v", err)
+	return false, nil
+}
+
+func emptyPrivateFile(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 // writePrivateFile replaces the file atomically. os.CreateTemp restricts it to its owner.

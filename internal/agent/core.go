@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -29,6 +30,15 @@ const (
 	coreReadyInterval = 200 * time.Millisecond
 )
 const authorizationErrorBodyLimit = 128
+
+// coreClearUnit empties the saved authorization without running Core.
+const coreClearUnit = "sbc-core-clear.service"
+const coreClearUnitPath = "/etc/systemd/system/" + coreClearUnit
+
+// coreBlockFile exists while users that were withdrawn are still saved. It keeps systemd from
+// starting Core, also after a reboot and without the Agent. The path is fixed because the Core
+// unit checks it, independent of the configured data_dir.
+const coreBlockFile = "/var/lib/sing-box-control/agent/core.blocked"
 
 var errCoreUnavailable = errors.New("core management socket unavailable")
 
@@ -101,18 +111,80 @@ func (a *Agent) waitCoreReady(ctx context.Context) (protocol.CoreStatus, error) 
 	}
 }
 
-func (a *Agent) stopCore(ctx context.Context) error {
-	if _, err := a.coreStatus(ctx); err == nil {
-		// Core starts with the system. Without this it would serve its saved users after a reboot.
-		if err := a.coreRequest(ctx, http.MethodDelete, "/authorization", nil, nil); err != nil {
+func (a *Agent) startCore(ctx context.Context) (protocol.CoreStatus, error) {
+	if coreBlocked() {
+		if err := clearSavedUsers(ctx); err != nil {
+			return protocol.CoreStatus{}, err
+		}
+	}
+	if err := command(ctx, "systemctl", "--no-ask-password", "start", managedCoreUnit); err != nil {
+		return protocol.CoreStatus{}, fmt.Errorf("start sbc-core: %w", err)
+	}
+	return a.waitCoreReady(ctx)
+}
+
+// coreBlocked also reports true when the file cannot be checked, which is the safe assumption.
+func coreBlocked() bool {
+	_, err := os.Stat(coreBlockFile)
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+func blockCore() error {
+	if err := os.WriteFile(coreBlockFile, nil, 0600); err != nil {
+		return fmt.Errorf("block core start: %w", err)
+	}
+	return nil
+}
+
+func unblockCore() error {
+	if err := os.Remove(coreBlockFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("unblock core start: %w", err)
+	}
+	return nil
+}
+
+// clearSavedUsers works while Core is stopped or broken and lifts the block once they are gone.
+func clearSavedUsers(ctx context.Context) error {
+	// A Core release that saves its authorization also installs this unit.
+	if _, err := os.Stat(coreClearUnitPath); !errors.Is(err, os.ErrNotExist) {
+		if err := command(ctx, "systemctl", "--no-ask-password", "start", coreClearUnit); err != nil {
+			return fmt.Errorf("clear saved core authorization: %w", err)
+		}
+	}
+	return unblockCore()
+}
+
+// stopCore succeeds only once the saved users are gone, so that Control does not remove a node
+// that could serve them again. cleared tells that an earlier stop has already removed them.
+func (a *Agent) stopCore(ctx context.Context, cleared bool) error {
+	// An exiting Agent must not leave Core running between these steps. Each has its own timeout.
+	ctx = context.WithoutCancel(ctx)
+	cleared = cleared && !coreBlocked()
+	if _, err := a.coreStatus(ctx); !errors.Is(err, errCoreUnavailable) {
+		// A running Core disconnects its users at once.
+		err := a.coreRequest(ctx, http.MethodDelete, "/authorization", nil, nil)
+		if err != nil {
 			log.Printf("clear core authorization: %v", err)
 		}
-		if err := a.collect(ctx); err != nil {
+		cleared = err == nil
+		final, cancel := context.WithTimeout(ctx, finalCollectionTimeout)
+		defer cancel()
+		if err := a.collect(final); err != nil {
 			log.Printf("save final traffic before stopping core: %v", err)
 		}
 	}
+	var blockErr error
+	if !cleared {
+		blockErr = blockCore()
+	}
 	if err := command(ctx, "systemctl", "--no-ask-password", "stop", managedCoreUnit); err != nil {
-		return fmt.Errorf("stop sbc-core: %w", err)
+		return errors.Join(blockErr, fmt.Errorf("stop sbc-core: %w", err))
+	}
+	if cleared {
+		return unblockCore()
+	}
+	if err := clearSavedUsers(ctx); err != nil {
+		return errors.Join(blockErr, err)
 	}
 	return nil
 }
@@ -211,7 +283,7 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 	if want.Stopped {
 		_, statusErr := a.coreStatus(ctx)
 		if ctl.Stopped != want.Revision || statusErr == nil {
-			if err := a.stopCore(ctx); err != nil {
+			if err := a.stopCore(ctx, ctl.Stopped != 0); err != nil {
 				return err
 			}
 			ctl.Stopped = want.Revision
@@ -221,15 +293,12 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 	}
 	status, err := a.coreStatus(ctx)
 	if errors.Is(err, errCoreUnavailable) {
-		if err = command(ctx, "systemctl", "--no-ask-password", "start", managedCoreUnit); err != nil {
-			return fmt.Errorf("start sbc-core: %w", err)
-		}
-		status, err = a.waitCoreReady(ctx)
+		status, err = a.startCore(ctx)
 	}
 	if err != nil {
 		return err
 	}
-	if status.Revision != want.Revision || status.Digest != want.Digest {
+	if status.Revision != want.Revision || status.Digest != want.Digest || status.Unsaved {
 		payload, err := json.Marshal(want.CoreAuthorization)
 		if err != nil {
 			return err
@@ -238,11 +307,18 @@ func (a *Agent) applyCore(ctx context.Context, want protocol.Desired, ctl *coreC
 			return err
 		}
 		ctl.Authorization.LastAppliedAt = time.Now().UTC()
+		if status, err = a.coreStatus(ctx); err != nil {
+			return err
+		}
 	} else {
 		ctl.observeAuthorization(status)
 	}
 	ctl.Stopped = 0
-	return nil
+	// Core has withdrawn the users, but a restart would bring back those it could not remove from disk.
+	if status.Stale {
+		return blockCore()
+	}
+	return unblockCore()
 }
 
 func (ctl *coreControl) clearAuthorizationFailures() {
@@ -273,7 +349,7 @@ func (ctl *coreControl) recordAuthorizationResult(want protocol.Desired, err err
 
 func (ctl *coreControl) observeAuthorization(status protocol.CoreStatus) {
 	// Core can finish applying a snapshot even if its response was lost.
-	if ctl.Authorization.FailedRevision != 0 && status.Revision == ctl.Authorization.FailedRevision && status.Digest == ctl.FailedAuthorizationDigest {
+	if !status.Stale && ctl.Authorization.FailedRevision != 0 && status.Revision == ctl.Authorization.FailedRevision && status.Digest == ctl.FailedAuthorizationDigest {
 		ctl.Authorization.LastAppliedAt = time.Now().UTC()
 		ctl.clearAuthorizationFailures()
 	}
@@ -286,6 +362,12 @@ func (a *Agent) managedReport(ctx context.Context, ctl *coreControl, req *protoc
 		req.CoreRunning = true
 		if status.Revision != 0 {
 			req.Status.Apply = "已生效"
+			switch {
+			case status.Stale:
+				req.Status.Apply = "已生效，但节点磁盘仍保留旧授权，Core 停止后需先清除才能启动"
+			case status.Unsaved:
+				req.Status.Apply = "已生效，但未能保存到节点磁盘"
+			}
 		}
 		req.Applied, req.AppliedInbounds = status.Revision, status.Inbounds
 		req.Status.CoreVersion, req.Status.CorePorts = status.Version, status.Ports
@@ -368,7 +450,7 @@ func (a *Agent) keepCore(ctx context.Context, ctl *coreControl) error {
 			return err
 		}
 		// Core can start from an older saved snapshot, so compare the revisions.
-		if err == nil && status.Revision >= cached.Revision {
+		if err == nil && status.Revision >= cached.Revision && !status.Unsaved && !coreBlocked() {
 			return nil
 		}
 	}

@@ -124,6 +124,10 @@ type CoreStatus struct {
 	Inbounds   map[string]string
 	Ports      map[string]uint16
 	Users      []string
+	// Unsaved reports that a restart would not bring back this authorization.
+	Unsaved bool `json:",omitempty"`
+	// Stale reports that a restart would even bring back an earlier authorization.
+	Stale bool `json:",omitempty"`
 }
 
 func UserDigest(users []User) string {

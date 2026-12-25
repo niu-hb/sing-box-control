@@ -218,6 +218,9 @@ func (a *Agent) syncNode(ctx context.Context, ctl *coreControl) (bool, error) {
 		if err := a.DB.Write(core.Put("local", "core_control", *ctl)); err != nil {
 			return false, err
 		}
+	} else if err := a.keepCore(ctx, ctl); err != nil {
+		// Control is satisfied, but Core may still have to save the authorization.
+		log.Printf("keep core state: %v", err)
 	}
 	// Report a newly confirmed stop promptly so Control can finish a reset or removal.
 	return len(pending) > 0 || (ctl.Stopped != 0 && ctl.Stopped != previousStop), nil

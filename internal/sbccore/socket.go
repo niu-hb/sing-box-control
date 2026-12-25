@@ -41,7 +41,11 @@ func (r *Runtime) Serve(ctx context.Context, path string) error {
 	})
 	mux.HandleFunc("PUT /authorization", r.applyRequest)
 	mux.HandleFunc("DELETE /authorization", func(w http.ResponseWriter, _ *http.Request) {
-		r.Clear()
+		if err := r.Clear(); err != nil {
+			log.Printf("clear saved core authorization: %v", err)
+			http.Error(w, "saved authorization not cleared", http.StatusInternalServerError)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /counters", r.countersRequest)

@@ -181,6 +181,7 @@ core_unit=$core_binary.service
 core_command_path=/usr/local/bin/$core_binary
 core_target=/etc/sing-box-control/core.json
 core_policy=50-sing-box-control.rules
+core_clear_unit=sbc-core-clear.service
 agent_ca=/etc/sing-box-control/agent-ca.pem
 manage_core=0
 if (( agent_only )); then
@@ -192,8 +193,8 @@ fi
 if [[ $role == core && $upgrade == 0 ]] && installed_role agent; then fail '已安装 Agent，请使用 agent 角色安装，或用 upgrade core 仅升级 Core'; fi
 
 entries=("$binary" "$unit")
-if (( manage_core )); then entries+=(sbc-core-LICENSE); fi
-if [[ $role == agent ]] && (( manage_core )); then entries+=("$core_binary" "$core_unit" "$core_policy"); fi
+if (( manage_core )); then entries+=(sbc-core-LICENSE "$core_clear_unit" "$core_policy"); fi
+if [[ $role == agent ]] && (( manage_core )); then entries+=("$core_binary" "$core_unit"); fi
 read_package() {
   local dir=$1 package_version package_arch extra
   [[ -f $dir/PACKAGE && ! -L $dir/PACKAGE ]] || fail '缺少发布包元数据'
@@ -319,8 +320,11 @@ transaction=0
 was_active=0 was_enabled=0 core_was_active=0 core_was_enabled=0 core_was_installed=0 fresh_server_state=0
 rollback_paths=()
 state_database=$state/control.db state_backup= state_saved=0 state_in_use=0 state_saved_at= installed_program_version= role_path_count=0 was_held=0 core_was_held=0 core_should_run=0
+core_block_dir=/var/lib/sing-box-control/agent
+core_block_file=$core_block_dir/core.blocked
 unit_path=/etc/systemd/system/$unit
 core_unit_path=/etc/systemd/system/$core_unit
+core_clear_unit_path=/etc/systemd/system/$core_clear_unit
 core_policy_path=/etc/polkit-1/rules.d/$core_policy
 core_license=/usr/local/share/doc/sbc-core/LICENSE
 note() { printf '%s\n' "$*" >&2; }
@@ -554,7 +558,7 @@ begin_transaction() {
   if [[ $role == agent ]]; then rollback_paths+=("$agent_ca"); fi
   role_path_count=${#rollback_paths[@]}
   if (( manage_core )); then
-    rollback_paths+=("$core_target" "$bin_dir/$core_binary" "$core_unit_path" "$core_policy_path" "$core_license" "$core_command_path")
+    rollback_paths+=("$core_target" "$bin_dir/$core_binary" "$core_unit_path" "$core_clear_unit_path" "$core_policy_path" "$core_license" "$core_command_path")
   fi
   if [[ $role != core && -x $bin_dir/$binary ]]; then installed_program_version=$("$bin_dir/$binary" version) || installed_program_version=; fi
   mkdir "$work/rollback"
@@ -585,6 +589,11 @@ begin_transaction() {
       elif [[ $held_state != inactive ]]; then
         note "$(hold_marker "$core_unit") 未记录升级前的状态，$core_unit 升级后保持停止，请核对管理端的启停要求"
       fi
+    fi
+    # The Agent still has to remove withdrawn users and starts Core itself for that.
+    if [[ -e $core_block_file ]]; then
+      core_should_run=0
+      note "节点磁盘可能保留已撤销的授权（$core_block_file），$core_unit 升级后由 Agent 清除授权再决定是否启动"
     fi
   fi
   for path in "${held_units[@]}"; do
@@ -698,7 +707,11 @@ if [[ $role == server && ! -f $conf && ! -L $state ]]; then
     if [[ -z $stored_file ]]; then fresh_server_state=1; fi
   fi
 fi
-if [[ $role != core && $state == "$default_state" ]]; then install -d -m 0700 -o "$account" -g "$account" "$state"; fi
+# The Agent keeps the block file for Core in the default directory even with another data_dir.
+if [[ $role != core && ( $role == agent || $state == "$default_state" ) ]]; then
+  install -d -m 0700 -o "$account" -g "$account" "$default_state" || fail "无法创建目录，未做任何更改：$default_state"
+  runuser -u "$account" -- test -w "$default_state" || fail "$account 无法写入目录，未做任何更改：$default_state"
+fi
 app="$work/package/$binary"
 chmod 0711 "$work" "$work/package"
 as_app() { runuser -u "$account" -- "$app" --config "$conf" "$@"; }
@@ -796,7 +809,9 @@ if (( manage_core )); then
   install -m 0755 "$work/package/$core_binary" "$bin_dir/$core_binary.new"
   mv -f -- "$bin_dir/$core_binary.new" "$bin_dir/$core_binary"
   install -m 0644 "$work/package/$core_unit" "$core_unit_path"
-  if [[ $role == agent ]]; then install -m 0644 "$work/package/$core_policy" "$core_policy_path"; fi
+  install -m 0644 "$work/package/$core_clear_unit" "$core_clear_unit_path"
+  # An Agent installed earlier also needs the rules that match this Core.
+  if [[ $role == agent || -f $core_policy_path ]]; then install -m 0644 "$work/package/$core_policy" "$core_policy_path"; fi
   install -m 0644 "$work/package/sbc-core-LICENSE" "$core_license"
 fi
 install -m 0755 "$app" "$bin_dir/$binary.new"
@@ -816,13 +831,18 @@ if [[ -n $ticket ]]; then
   unset ticket
 fi
 systemctl daemon-reload
-if [[ $role != core && $state != "$default_state" && $(systemctl show -p ProtectSystem --value "$unit") == strict ]]; then
-  state_writable=0
-  for path in $(systemctl show -p ReadWritePaths --value "$unit"); do
-    path=${path#[-+]}
-    if [[ $state/ == "${path%/}"/* ]]; then state_writable=1; fi
+if [[ $role != core && $(systemctl show -p ProtectSystem --value "$unit") == strict ]]; then
+  required_paths=()
+  if [[ $state != "$default_state" ]]; then required_paths+=("$state"); fi
+  if [[ $role == agent ]]; then required_paths+=("$core_block_dir"); fi
+  for required in "${required_paths[@]}"; do
+    state_writable=0
+    for path in $(systemctl show -p ReadWritePaths --value "$unit"); do
+      path=${path#[-+]}
+      if [[ $required/ == "${path%/}"/* ]]; then state_writable=1; fi
+    done
+    (( state_writable )) || fail "$unit 未允许写入 $required，请先用 systemctl edit 添加 ReadWritePaths"
   done
-  (( state_writable )) || fail "$unit 未允许写入 $state，请先用 systemctl edit 添加 ReadWritePaths"
 fi
 if (( agent_only )); then agent_start_ns=$(date +%s%N); fi
 if (( manage_core )); then

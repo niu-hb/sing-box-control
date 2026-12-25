@@ -66,7 +66,7 @@ jobs:
             install -m 0644 "$RUNNER_TEMP/sbc-core/$arch/sbc-core-LICENSE" "$package"
             printf '%s %s\n' "$version" "$arch" > "$package/PACKAGE"
             (cd "$package" && sha256sum PACKAGE install.sh sbc-control sbc-agent sbc-core \
-              sbc-control.service sbc-agent.service sbc-core.service 50-sing-box-control.rules \
+              sbc-control.service sbc-agent.service sbc-core.service sbc-core-clear.service 50-sing-box-control.rules \
               sbc-core-LICENSE > PACKAGE-SHA256SUMS && sha256sum -c PACKAGE-SHA256SUMS)
             tar -C "$work" -czf "dist/$name.tar.gz" "$name"
             rm -rf "$work"
