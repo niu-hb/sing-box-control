@@ -469,7 +469,8 @@ if (( agent_only )); then
 fi
 
 if [[ $role != core ]] && ! id "$account" >/dev/null 2>&1; then useradd --system --user-group --shell /usr/sbin/nologin "$account"; fi
-install -d -m 0755 /etc/sing-box-control "$bin_dir" /usr/local/bin
+# Name the state parent, as some install versions apply the umask to implicit parents.
+install -d -m 0755 /etc/sing-box-control "$bin_dir" /usr/local/bin "${state%/*}"
 if [[ $role == server && ! -f $conf && ! -L $state ]]; then
   if [[ ! -e $state ]]; then
     fresh_server_state=1
