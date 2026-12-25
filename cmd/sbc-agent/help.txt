@@ -10,6 +10,8 @@ Sing-box Control · 节点端
       显示本页。直接执行 sbc-agent 也会显示帮助。
   version
       显示程序版本。
+  --supports-core-clear
+      供安装器检查是否支持离线清空 Core 授权。支持时返回成功，不读取配置和数据库。
   status
       查询所连接的管理端、最近采集与上报时间、待传队列、应用状态及本月流量。
   check

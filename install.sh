@@ -206,6 +206,11 @@ read_package() {
 }
 if [[ -n $package_dir ]]; then read_package "$package_dir"; fi
 if (( upgrade )) && ! installed_role "$role"; then fail '未检测到已安装的角色'; fi
+if [[ $role == core && $upgrade == 1 ]] && installed_role agent; then
+  # Older Agents can stop Core but cannot withdraw users saved across restarts.
+  "$bin_dir/sbc-agent" --supports-core-clear >/dev/null 2>&1 ||
+    fail '无法确认现有 Agent 支持清空 Core 持久化授权。请先升级 Agent，或使用 upgrade agent 一并升级 Agent 和 Core。'
+fi
 
 if (( interactive )); then
   (( EUID == 0 )) || fail '请使用 sudo 运行安装器'

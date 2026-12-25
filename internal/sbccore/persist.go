@@ -30,6 +30,10 @@ func (r *Runtime) Restore(dir string) {
 	r.mu.Lock()
 	r.managed = true
 	r.mu.Unlock()
+	// Offline cleanup leaves an empty file to keep local users disabled.
+	if err == nil && len(data) == 0 {
+		return
+	}
 	var saved protocol.CoreAuthorization
 	if err == nil {
 		err = json.Unmarshal(data, &saved)

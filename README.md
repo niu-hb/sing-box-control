@@ -16,7 +16,11 @@ sudo bash install.sh
 
 下载新包后，可在菜单选择「升级已安装角色」，也可运行 `sudo bash install.sh upgrade` 自动识别角色。升级使用包内版本和现有服务配置。同机升级按 Control、Agent/Core 的顺序执行，Control 失败时仍会继续处理节点。替换程序前，安装器会停止服务并复制状态数据库，停止服务前会检查磁盘空间，状态目录所在磁盘通常需要两份数据库的空间，另加 64 MiB 余量。升级失败时自动还原程序和配置。新服务启动前失败，数据库一并还原。启动后失败，主次版本、表结构和业务数据版本都未变化时保留最新数据，避免流量漏计或重复。其他情况还原升级前的数据库，最新数据保留在安装器提示的目录，这段时间的流量和设置变更需要人工核对。服务无法停止时不替换它的文件。文件、数据库或服务定义恢复不完整的服务会被禁止启动，Agent 和主机重启也不能将其拉起，修复后按提示解除。升级途中断电时同样保持限制，重新执行升级成功后自动解除。重试升级沿用首次记录的运行状态，原先关机的 Core 保持停止。
 
-同一主次版本内只更新 Agent 时，可选择「仅升级 Agent」，或执行 `sudo bash install.sh upgrade agent --agent-only`。安装器验收新 Agent 的本机状态和原有 Core 的连接状态，失败时回滚 Agent。管理端不可用导致未能上报时只给出提示。`sudo bash install.sh upgrade core` 只更新 Core，Agent 故障时也可使用。
+同一主次版本内只更新 Agent 时，可选择「仅升级 Agent」，或执行 `sudo bash install.sh upgrade agent --agent-only`。安装器验收新 Agent 的本机状态和原有 Core 的连接状态，失败时回滚 Agent。管理端不可用导致未能上报时只给出提示。
+
+`sudo bash install.sh upgrade core` 只更新 Core。已安装 Agent 的节点会先检查 Agent 程序是否支持离线清空授权，无需 Agent 服务在线。从 v0.5.11 等旧版升级时，建议直接执行 `sudo bash install.sh upgrade agent` 同时升级两者，或在同一主次版本内先单独升级 Agent，再升级 Core。未安装 Agent 的独立 Core 可以直接升级。
+
+如果离线清理时缺少 `sbc-core-clear.service`，Agent 会核对本机 Core 版本。仅已确认不保存授权的旧版可以跳过清理。其余情况保留启动限制，请用完整发布包修复 Core 及清理服务，等待 Agent 重试。不要手动解除限制来跳过清理。
 
 三个组件可以各自部署、升级和重启。Core 将最近一次授权保存在 `/var/lib/sing-box-control-core/authorization.json`，重启后直接恢复，不依赖 Agent。停机或移除节点时授权会清空，清空后才确认关机。Core 未运行或无法启动时，由一次性任务 `sbc-core-clear.service` 清空，不会启动代理。清空失败时，节点保持「关机待确认」并持续重试。只要节点磁盘可能仍保留已撤销的授权，`/var/lib/sing-box-control/agent/core.blocked` 就会禁止 Core 启动，清除后自动删除。磁盘只读时撤权同样立即生效，运行中的 Core 不受影响，但停止后要等磁盘恢复才能再次启动。弃用 Agent、改为独立使用 Core 时，如有该文件需手动删除。磁盘写满时授权变更立即生效，但已保存的授权会清空，此时 Core 重启后不接受任何用户，直到 Agent 重新下发。节点改回本机用户独立使用时，先停止 Core 并删除该文件。Agent 保存管理端最近一次的要求，管理端不可用时据此维持 Core。注册失败不影响节点安装，管理端恢复后再执行 `sudo sbc-agent enroll` 并重启 `sbc-agent.service`。
 

@@ -34,6 +34,7 @@ const authorizationErrorBodyLimit = 128
 // coreClearUnit empties the saved authorization without running Core.
 const coreClearUnit = "sbc-core-clear.service"
 const coreClearUnitPath = "/etc/systemd/system/" + coreClearUnit
+const coreBinaryPath = "/usr/local/lib/sing-box-control/sbc-core"
 
 // coreBlockFile exists while users that were withdrawn are still saved. It keeps systemd from
 // starting Core, also after a reboot and without the Agent. The path is fixed because the Core
@@ -143,13 +144,34 @@ func unblockCore() error {
 	return nil
 }
 
+// A missing unit alone cannot distinguish a legacy Core from an incomplete installation.
+func checkLegacyCore(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, finalCollectionTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, coreBinaryPath, "version", "-n").Output()
+	if err != nil {
+		return fmt.Errorf("%s missing, cannot verify Core version: %w", coreClearUnit, err)
+	}
+	// Only these published releases predate authorization persistence.
+	switch strings.TrimSpace(string(out)) {
+	case "v0.5.0", "v0.5.2", "v0.5.3", "v0.5.4", "v0.5.5", "v0.5.6",
+		"v0.5.7", "v0.5.8", "v0.5.9", "v0.5.10", "v0.5.11":
+		return nil
+	default:
+		return fmt.Errorf("%s missing, repair the Core installation before clearing saved users", coreClearUnit)
+	}
+}
+
 // clearSavedUsers works while Core is stopped or broken and lifts the block once they are gone.
 func clearSavedUsers(ctx context.Context) error {
-	// A Core release that saves its authorization also installs this unit.
-	if _, err := os.Stat(coreClearUnitPath); !errors.Is(err, os.ErrNotExist) {
-		if err := command(ctx, "systemctl", "--no-ask-password", "start", coreClearUnit); err != nil {
-			return fmt.Errorf("clear saved core authorization: %w", err)
+	if _, err := os.Stat(coreClearUnitPath); errors.Is(err, os.ErrNotExist) {
+		if err := checkLegacyCore(ctx); err != nil {
+			return err
 		}
+	} else if err != nil {
+		return fmt.Errorf("check %s: %w", coreClearUnit, err)
+	} else if err := command(ctx, "systemctl", "--no-ask-password", "start", coreClearUnit); err != nil {
+		return fmt.Errorf("clear saved core authorization: %w", err)
 	}
 	return unblockCore()
 }

@@ -34,11 +34,16 @@ func run(args []string) error {
 	f := flag.NewFlagSet(componentName, flag.ContinueOnError)
 	f.Usage = help
 	file := f.String("config", defaultConfig, "agent configuration file")
+	supportsClear := f.Bool("supports-core-clear", false, "check support for clearing saved Core users")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
+	}
+	// Older Agents reject this flag before opening their database.
+	if *supportsClear {
+		return nil
 	}
 	args = f.Args()
 	if len(args) == 0 || args[0] == "help" {
