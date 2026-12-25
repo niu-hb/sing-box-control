@@ -318,7 +318,7 @@ work=$(mktemp -d /var/tmp/sing-box-control-XXXXXX)
 transaction=0
 was_active=0 was_enabled=0 core_was_active=0 core_was_enabled=0 core_was_installed=0 fresh_server_state=0
 rollback_paths=()
-state_database=$state/control.db state_backup= state_saved=0 state_in_use=0 state_saved_at= installed_program_version= role_path_count=0
+state_database=$state/control.db state_backup= state_saved=0 state_in_use=0 state_saved_at= installed_program_version= role_path_count=0 was_held=0 core_was_held=0
 unit_path=/etc/systemd/system/$unit
 core_unit_path=/etc/systemd/system/$core_unit
 core_policy_path=/etc/polkit-1/rules.d/$core_policy
@@ -369,22 +369,41 @@ restore_state() {
     rm -rf -- "$state_backup/latest" || note "临时数据未能清理：$state_backup/latest"
   fi
 }
+# Restores as much as possible, so that only the reported files need a manual repair.
 restore_files() {
-  local i path file
+  local i path file failed=0
   for (( i = $1; i < $2; i++ )); do
     path=${rollback_paths[i]}
     file=$work/rollback/$i
     if [[ -e $file || -L $file ]]; then
-      cp -a --remove-destination -- "$file" "$path.rollback" && mv -fT -- "$path.rollback" "$path" || { note "无法恢复 $path"; return 1; }
+      cp -a --remove-destination -- "$file" "$path.rollback" && mv -fT -- "$path.rollback" "$path" || { note "无法恢复 $path，备份为 $file"; failed=1; }
     else
-      rm -f -- "$path" || { note "无法删除 $path"; return 1; }
+      rm -f -- "$path" || { note "无法删除 $path"; failed=1; }
     fi
   done
+  return "$failed"
 }
-# A partly restored service must not run on mismatched files, also not after a reboot.
-hold_service() {
-  note "$1 恢复不完整，未启动。处理后执行 systemctl enable --now $1"
-  if [[ -f /etc/systemd/system/$1 ]]; then systemctl disable "$1" || note "无法取消 $1 的开机启动"; fi
+# While its marker exists, systemd refuses to start the service for anyone, including the
+# Agent and a reboot. The drop-in is separate from the unit file, which a rollback replaces.
+hold_marker() { printf '/etc/sing-box-control/%s.hold' "$1"; }
+hold_dropin() { printf '/etc/systemd/system/%s.d/90-installer-hold.conf' "$1"; }
+install_hold() {
+  local dropin
+  dropin=$(hold_dropin "$1")
+  mkdir -p -- "${dropin%/*}" && printf '[Unit]\nAssertPathExists=!%s\n' "$(hold_marker "$1")" > "$dropin"
+}
+# An empty marker still fits on a full disk.
+hold_service() { : > "$(hold_marker "$1")"; }
+# The loaded condition stays in place until the transaction ends, so holding again needs no reload.
+release_service() { rm -f -- "$(hold_marker "$1")"; }
+remove_hold() {
+  local dropin
+  dropin=$(hold_dropin "$1")
+  release_service "$1" && rm -f -- "$dropin" && { [[ ! -d ${dropin%/*} ]] || rmdir --ignore-fail-on-non-empty -- "${dropin%/*}"; }
+}
+report_held() {
+  note "$1 未恢复完整，已禁止启动，重启主机后仍有效。修复后依次执行："
+  note "  systemctl daemon-reload && rm $(hold_marker "$1") && systemctl restart $1"
 }
 start_restored() {
   systemctl restart "$1" && sleep 1 && systemctl is-active --quiet "$1" || { note "上一版 $1 启动失败"; return 1; }
@@ -392,15 +411,26 @@ start_restored() {
 # Each service ends up as ok, running (it could not be stopped, so its files stay) or broken.
 rollback_runtime() {
   local failed=0 own=ok core=ok
-  if [[ $role != core && -f $unit_path ]] && ! systemctl stop "$unit"; then
+  if [[ $role == core ]]; then own=skip; fi
+  if (( !manage_core )); then core=skip; fi
+  # Hold first, as a running Agent could start Core while its files are being restored.
+  if [[ $own == ok ]] && ! hold_service "$unit"; then
+    own=running
+    note "无法限制 $unit 启动，保留其当前程序、配置和数据"
+  fi
+  if [[ $core == ok ]] && ! hold_service "$core_unit"; then
+    core=running
+    note "无法限制 $core_unit 启动，保留其当前程序和配置"
+  fi
+  if [[ $own == ok && -f $unit_path ]] && ! systemctl stop "$unit"; then
     own=running
     note "无法停止 $unit，保留其当前程序、配置和数据"
   fi
-  if (( manage_core )) && [[ -f $core_unit_path ]] && ! systemctl stop "$core_unit"; then
+  if [[ $core == ok && -f $core_unit_path ]] && ! systemctl stop "$core_unit"; then
     core=running
     note "无法停止 $core_unit，保留其当前程序和配置"
   fi
-  if [[ $role != core && $own == ok ]]; then
+  if [[ $own == ok ]]; then
     if (( !was_enabled )) && [[ -f $unit_path ]]; then systemctl disable "$unit" || failed=1; fi
     restore_files 0 "$role_path_count" || own=broken
     if [[ $own == ok ]] && (( state_saved )) && ! restore_state; then
@@ -410,27 +440,32 @@ rollback_runtime() {
     # Leftover administrator or listener settings would block or override a retried first install.
     if [[ $own == ok ]] && (( fresh_server_state )); then find "$state" -xdev -mindepth 1 -delete || failed=1; fi
   fi
-  if (( manage_core )) && [[ $core == ok ]]; then
+  if [[ $core == ok ]]; then
     if (( !core_was_enabled )) && [[ -f $core_unit_path ]]; then systemctl disable "$core_unit" || failed=1; fi
     restore_files "$role_path_count" "${#rollback_paths[@]}" || core=broken
   fi
   rm -f -- "$bin_dir/$binary.new" "$bin_dir/$core_binary.new" || note '临时程序文件未能清理'
+  # Without a reload systemd would run the restored files with the newer service definition.
+  if ! systemctl daemon-reload; then
+    note 'systemctl daemon-reload 失败，服务定义可能与已恢复的文件不一致'
+    if [[ $own == ok ]]; then own=broken; fi
+    if [[ $core == ok ]]; then core=broken; fi
+  fi
+  # A service held by an earlier failed upgrade was incomplete before this one as well.
+  if [[ $own == ok ]] && (( was_held )); then own=broken; fi
+  if [[ $core == ok ]] && (( core_was_held )); then core=broken; fi
+  case $core in
+    ok) remove_hold "$core_unit" && { (( !core_was_active )) || start_restored "$core_unit"; } || failed=1 ;;
+    running) failed=1; release_service "$core_unit" || true ;;
+    broken) failed=1; report_held "$core_unit" ;;
+  esac
+  case $own in
+    ok) remove_hold "$unit" && { (( !was_active )) || start_restored "$unit"; } || failed=1 ;;
+    running) failed=1; release_service "$unit" || true ;;
+    broken) failed=1; report_held "$unit" ;;
+  esac
   systemctl daemon-reload || failed=1
-  if [[ $core == broken ]]; then
-    hold_service "$core_unit"
-  elif [[ $core == ok ]] && (( core_was_active )); then
-    start_restored "$core_unit" || failed=1
-  fi
-  if [[ $own == broken ]]; then
-    hold_service "$unit"
-  elif [[ $own == ok ]] && (( was_active )) && [[ $role != core ]]; then
-    if [[ $core == broken ]]; then
-      note "$unit 会重新启动 Core，因此暂不启动"
-    else
-      start_restored "$unit" || failed=1
-    fi
-  fi
-  [[ $failed == 0 && $own == ok && $core == ok ]]
+  return "$failed"
 }
 cleanup() {
   local result=$?
@@ -481,6 +516,10 @@ check_space() {
     (( available >= size + margin )) || fail "磁盘空间不足，未做任何更改：$state 需要 $(( (size + margin) >> 20 )) MiB"
   fi
 }
+drop_new_holds() {
+  if [[ $role != core ]] && (( !was_held )); then remove_hold "$unit" || true; fi
+  if (( manage_core && !core_was_held )); then remove_hold "$core_unit" || true; fi
+}
 begin_transaction() {
   local path i
   if [[ $role != core ]]; then rollback_paths=("$conf" "$bin_dir/$binary" "$unit_path" "$command_path"); fi
@@ -502,10 +541,22 @@ begin_transaction() {
     if systemctl is-active --quiet "$core_unit"; then core_was_active=1; fi
     if [[ $(systemctl is-enabled "$core_unit" 2>/dev/null) == enabled ]]; then core_was_enabled=1; fi
   fi
-  # Stop only the services whose executables are being replaced.
+  held_units=()
+  if [[ $role != core ]]; then held_units+=("$unit"); fi
+  if (( manage_core )); then held_units+=("$core_unit"); fi
+  # A service that an earlier failed upgrade left on hold is started once this one completes.
+  if [[ $role != core && -e $(hold_marker "$unit") ]]; then was_held=1 was_active=1; fi
+  if (( manage_core )) && [[ -e $(hold_marker "$core_unit") ]]; then core_was_held=1 core_was_active=1; fi
+  for path in "${held_units[@]}"; do
+    install_hold "$path" || { drop_new_holds; fail "无法为 $path 设置启动限制，未做任何更改"; }
+  done
+  systemctl daemon-reload || { drop_new_holds; fail 'systemctl daemon-reload 失败，未做任何更改'; }
   transaction=1
+  for path in "${held_units[@]}"; do hold_service "$path"; done
+  # Stop only the services whose executables are being replaced.
   if (( was_active )) && ! systemctl stop "$unit"; then
     transaction=0
+    drop_new_holds
     fail "无法停止 $unit，未做任何更改"
   fi
   if (( core_was_active )); then systemctl stop "$core_unit"; fi
@@ -732,13 +783,14 @@ fi
 if (( agent_only )); then agent_start_ns=$(date +%s%N); fi
 if (( manage_core )); then
   systemctl enable "$core_unit" || fail 'Core 服务启用失败'
+  release_service "$core_unit"
   # A Core that was stopped before the upgrade stays stopped, so a requested shutdown holds.
   if (( core_was_active || !core_was_installed )); then
-    # A running Agent may have started the old program again since it was stopped.
     systemctl restart "$core_unit" || fail 'Core 服务启动失败'
   fi
 fi
 state_in_use=1
+if [[ $role != core ]]; then release_service "$unit"; fi
 if [[ $role != core ]] && { ! systemctl enable "$unit" || ! systemctl start "$unit"; }; then fail '服务启动失败'; fi
 sleep 1
 if [[ $role == server ]]; then
@@ -805,6 +857,8 @@ if (( agent_only )); then
 fi
 if [[ $role != core ]]; then as_role status; fi
 transaction=0
+for path in "${held_units[@]}"; do remove_hold "$path" || note "启动限制未能清理：$(hold_dropin "$path")"; done
+systemctl daemon-reload || note 'systemctl daemon-reload 失败，请稍后手动执行'
 if [[ ! -f $state/identity.json ]] && (( managed && interactive && !agent_only )); then
   printf '%s\n' '节点已安装。取得票据后运行 sudo sbc-agent enroll，并从标准输入提供票据。'
 fi
