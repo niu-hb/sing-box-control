@@ -103,6 +103,10 @@ func (a *Agent) waitCoreReady(ctx context.Context) (protocol.CoreStatus, error) 
 
 func (a *Agent) stopCore(ctx context.Context) error {
 	if _, err := a.coreStatus(ctx); err == nil {
+		// Core starts with the system. Without this it would serve its saved users after a reboot.
+		if err := a.coreRequest(ctx, http.MethodDelete, "/authorization", nil, nil); err != nil {
+			log.Printf("clear core authorization: %v", err)
+		}
 		if err := a.collect(ctx); err != nil {
 			log.Printf("save final traffic before stopping core: %v", err)
 		}
@@ -316,6 +320,10 @@ func (a *Agent) runManaged(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}
+	// Recover Core from the saved instruction before waiting on Control.
+	if err := a.keepCore(ctx, &ctl); err != nil {
+		log.Printf("keep core state: %v", err)
+	}
 	period := core.Seconds(a.Config.ReportInterval)
 	delay := period
 	var nextSync time.Time
@@ -359,7 +367,8 @@ func (a *Agent) keepCore(ctx context.Context, ctl *coreControl) error {
 		if err != nil && !errors.Is(err, errCoreUnavailable) {
 			return err
 		}
-		if err == nil && status.Revision != 0 {
+		// Core can start from an older saved snapshot, so compare the revisions.
+		if err == nil && status.Revision >= cached.Revision {
 			return nil
 		}
 	}

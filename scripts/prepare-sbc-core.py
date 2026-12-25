@@ -126,7 +126,8 @@ def main(root):
         ('\tinstance, err := box.New', '''\tctx, runtime, err := prepareSBC(ctx, options)
 \tif err != nil { cancel(); return nil, nil, err }
 \tinstance, err := box.New''', 1),
-        ('\terr = instance.Start()', '''\tinstance.Router().AppendTracker(sbcTrafficTracker{})
+        ('\terr = instance.Start()', '''\truntime.Restore(os.Getenv("STATE_DIRECTORY"))
+\tinstance.Router().AppendTracker(sbcTrafficTracker{})
 \terr = instance.Start()''', 1),
         ('\treturn instance, cancel, nil', '''\tif err = serveSBC(ctx, runtime); err != nil {
 \t\tcancel()

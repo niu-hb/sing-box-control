@@ -21,7 +21,13 @@ type session struct {
 }
 
 type Runtime struct {
-	mu           sync.Mutex
+	// applyMu keeps the saved authorization in the order it was applied.
+	applyMu   sync.Mutex
+	stateFile string
+
+	mu sync.Mutex
+	// managed is set once Control has authorized this node and disables local users.
+	managed      bool
 	generation   string
 	version      string
 	revision     uint64
@@ -93,15 +99,25 @@ func credentialKey(kind, value string) (string, bool) {
 }
 
 func (r *Runtime) Apply(want protocol.CoreAuthorization) error {
+	r.applyMu.Lock()
+	defer r.applyMu.Unlock()
+	changed, err := r.apply(want)
+	if changed {
+		r.save(want)
+	}
+	return err
+}
+
+func (r *Runtime) apply(want protocol.CoreAuthorization) (bool, error) {
 	r.mu.Lock()
 	if want.Revision == r.revision && want.Revision != 0 && want.Digest == r.digest {
 		r.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	next, err := r.validate(want)
 	if err != nil {
 		r.mu.Unlock()
-		return err
+		return false, err
 	}
 	var revoked []func()
 	// The applied user list is the authorization instruction from Control.
@@ -111,7 +127,7 @@ func (r *Runtime) Apply(want protocol.CoreAuthorization) error {
 			delete(r.sessions, s)
 		}
 	}
-	r.grants, r.revision, r.digest = next, want.Revision, want.Digest
+	r.managed, r.grants, r.revision, r.digest = true, next, want.Revision, want.Digest
 	r.users = r.users[:0]
 	if len(next) != 0 {
 		for _, u := range want.Users {
@@ -122,7 +138,7 @@ func (r *Runtime) Apply(want protocol.CoreAuthorization) error {
 	for _, closeSession := range revoked {
 		closeSession()
 	}
-	return nil
+	return true, nil
 }
 
 func (r *Runtime) validate(want protocol.CoreAuthorization) (map[string]map[string]string, error) {
@@ -174,7 +190,7 @@ func LocalUser(name string, index int) string {
 func (r *Runtime) Authenticate(ctx context.Context, kind, key, localUser string, closeSession func()) (context.Context, string, func(), bool) {
 	r.mu.Lock()
 	user, ok := r.grants[kind][key]
-	local := r.revision == 0
+	local := !r.managed
 	if local {
 		user, ok = localUser, localUser != ""
 	}

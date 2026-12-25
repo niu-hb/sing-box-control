@@ -40,6 +40,10 @@ func (r *Runtime) Serve(ctx context.Context, path string) error {
 		}
 	})
 	mux.HandleFunc("PUT /authorization", r.applyRequest)
+	mux.HandleFunc("DELETE /authorization", func(w http.ResponseWriter, _ *http.Request) {
+		r.Clear()
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /counters", r.countersRequest)
 	mux.HandleFunc("POST /counters/ack", r.ackRequest)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 8 * time.Second}
