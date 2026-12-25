@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -15,10 +16,57 @@ import (
 
 const (
 	redirectHeaderLimit = 16 << 10
-	redirectProbeLimit  = 128
 	redirectIOTimeout   = 5 * time.Second
 	tlsHandshakeRecord  = 22
+
+	// Pending connections have not shown yet whether they speak TLS. The source
+	// limit keeps one host from using every slot with silent connections.
+	pendingLimit       = 4096
+	pendingSourceLimit = 128
+	pendingTimeout     = 3 * time.Second
+	// An IPv6 host usually controls a whole /64.
+	pendingIPv6Prefix = 64
 )
+
+type pendingConnections struct {
+	mu      sync.Mutex
+	total   int
+	sources map[netip.Prefix]int
+}
+
+func pendingSource(address net.Addr) netip.Prefix {
+	remote, err := netip.ParseAddrPort(address.String())
+	if err != nil {
+		return netip.Prefix{}
+	}
+	ip := remote.Addr().Unmap().WithZone("")
+	bits := ip.BitLen()
+	if ip.Is6() {
+		bits = pendingIPv6Prefix
+	}
+	return netip.PrefixFrom(ip, bits).Masked()
+}
+
+func (p *pendingConnections) acquire(source netip.Prefix) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.total >= pendingLimit || p.sources[source] >= pendingSourceLimit {
+		return false
+	}
+	p.total++
+	p.sources[source]++
+	return true
+}
+
+func (p *pendingConnections) release(source netip.Prefix) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.total--
+	p.sources[source]--
+	if p.sources[source] == 0 {
+		delete(p.sources, source)
+	}
+}
 
 type peekConnection struct {
 	net.Conn
@@ -63,7 +111,7 @@ func (l *httpsListener) Accept() (net.Conn, error) {
 }
 
 func (l *httpsListener) dispatch() {
-	slots := make(chan struct{}, redirectProbeLimit)
+	pending := pendingConnections{sources: make(map[netip.Prefix]int)}
 	for {
 		c, err := l.Listener.Accept()
 		if err != nil {
@@ -74,20 +122,20 @@ func (l *httpsListener) dispatch() {
 			l.failed <- err
 			return
 		}
-		select {
-		case slots <- struct{}{}:
-			go func() {
-				defer func() { <-slots }()
-				l.route(c)
-			}()
-		default:
+		source := pendingSource(c.RemoteAddr())
+		if !pending.acquire(source) {
 			_ = c.Close()
+			continue
 		}
+		go func() {
+			defer pending.release(source)
+			l.route(c)
+		}()
 	}
 }
 
 func (l *httpsListener) route(c net.Conn) {
-	if err := c.SetReadDeadline(time.Now().Add(redirectIOTimeout)); err != nil {
+	if err := c.SetReadDeadline(time.Now().Add(pendingTimeout)); err != nil {
 		_ = c.Close()
 		return
 	}
