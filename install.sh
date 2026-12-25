@@ -295,7 +295,7 @@ if (( check )); then
 fi
 (( EUID==0 )) || fail '安装须在 root 下运行'
 command -v systemctl >/dev/null || fail '缺少 systemctl'
-for utility in tar sha256sum runuser useradd install flock; do command -v "$utility" >/dev/null || fail "缺少 $utility"; done
+for utility in tar sha256sum runuser useradd install flock cmp df; do command -v "$utility" >/dev/null || fail "缺少 $utility"; done
 exec {install_lock_fd}>>/run/sing-box-control.install.lock
 flock -n "$install_lock_fd" || fail '已有 Sing-box Control 安装或升级正在运行'
 if [[ $role == agent ]]; then
@@ -313,57 +313,129 @@ if { [[ $role != core ]] && ! command -v sqlite3 >/dev/null; } || { [[ -z $bundl
 fi
 [[ $role == core ]] || sqlite3 -batch -json :memory: 'SELECT 1;' >/dev/null || fail 'SQLite CLI 须支持 JSON 输出'
 
-work=$(mktemp -d)
+# A failed rollback leaves its backup here, which has to survive a reboot.
+work=$(mktemp -d /var/tmp/sing-box-control-XXXXXX)
 transaction=0
 was_active=0 was_enabled=0 core_was_active=0 core_was_enabled=0 core_was_installed=0 fresh_server_state=0
 rollback_paths=()
-state_database=$state/control.db state_backup= state_saved=0
+state_database=$state/control.db state_backup= state_saved=0 state_in_use=0 state_saved_at= installed_program_version= role_path_count=0
 unit_path=/etc/systemd/system/$unit
 core_unit_path=/etc/systemd/system/$core_unit
 core_policy_path=/etc/polkit-1/rules.d/$core_policy
 core_license=/usr/local/share/doc/sbc-core/LICENSE
-rollback_runtime() {
-  local path file i failed=0
-  if [[ -f $unit_path ]]; then
-    systemctl stop "$unit" || failed=1
-    if (( !was_enabled )); then systemctl disable "$unit" || failed=1; fi
+note() { printf '%s\n' "$*" >&2; }
+# Describes the table layout and the business data version without writing to the database.
+state_format() {
+  sqlite3 -batch -bail -readonly -init /dev/null "$1" <<'SQL'
+.timeout 5000
+SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master
+UNION ALL SELECT substr(value, 1, instr(value, ',')) FROM records WHERE bucket='settings' AND key='model'
+ORDER BY 1;
+SQL
+}
+# The old program must not probe the newest data itself, as opening a database can change it.
+state_downgradable() {
+  local old_series new_series old_format new_format
+  old_series=$(release_series "$installed_program_version") && new_series=$(release_series "$version") &&
+    [[ $old_series == "$new_series" ]] || return 1
+  old_format=$(state_format "$state_backup/control.db") && new_format=$(state_format "$state_database") || return 1
+  [[ -n $old_format && $old_format == "$new_format" ]]
+}
+restore_state() {
+  local path
+  # Once started, the new program may have exchanged traffic batches with the other side.
+  # Going back in time would lose or repeat them, so keep the newest data when its format is unchanged.
+  if (( state_in_use )) && state_downgradable; then
+    note '新服务已运行过，数据格式未变，保留最新数据。'
+    return 0
   fi
-  if (( manage_core )) && [[ -f $core_unit_path ]]; then
-    systemctl stop "$core_unit" || failed=1
-    if (( !core_was_enabled )); then systemctl disable "$core_unit" || failed=1; fi
+  # Copy first, so that a full disk leaves both the current database and the backup intact.
+  for path in "$state_backup"/control.db*; do
+    cp -a -- "$path" "$state/.restore-${path##*/}" || return 1
+  done
+  mkdir "$state_backup/latest" || return 1
+  # The journal belongs to the newest database and must not be replayed into the restored one.
+  for path in "$state_database-journal" "$state_database"; do
+    if [[ -e $path ]]; then mv -- "$path" "$state_backup/latest/" || return 1; fi
+  done
+  for path in "$state_backup"/control.db*; do
+    mv -- "$state/.restore-${path##*/}" "$state/${path##*/}" || return 1
+  done
+  if (( state_in_use )); then
+    note "已还原升级前的数据库。$state_saved_at 之后的数据保留在 $state_backup/latest，请核对这段时间的流量和设置变更。"
+  else
+    rm -rf -- "$state_backup/latest" || note "临时数据未能清理：$state_backup/latest"
   fi
-  for i in "${!rollback_paths[@]}"; do
+}
+restore_files() {
+  local i path file
+  for (( i = $1; i < $2; i++ )); do
     path=${rollback_paths[i]}
     file=$work/rollback/$i
     if [[ -e $file || -L $file ]]; then
-      cp -a --remove-destination -- "$file" "$path" || failed=1
+      cp -a --remove-destination -- "$file" "$path.rollback" && mv -fT -- "$path.rollback" "$path" || { note "无法恢复 $path"; return 1; }
     else
-      rm -f -- "$path" || failed=1
+      rm -f -- "$path" || { note "无法删除 $path"; return 1; }
     fi
   done
-  # A newer program may already have changed the schema. Its journal must not be
-  # replayed into the restored database.
-  if (( state_saved )); then
-    rm -f -- "$state_database" "$state_database-journal" || failed=1
-    for path in "$state_backup"/control.db*; do
-      mv -f -- "$path" "$state/" || failed=1
-    done
+}
+# A partly restored service must not run on mismatched files, also not after a reboot.
+hold_service() {
+  note "$1 恢复不完整，未启动。处理后执行 systemctl enable --now $1"
+  if [[ -f /etc/systemd/system/$1 ]]; then systemctl disable "$1" || note "无法取消 $1 的开机启动"; fi
+}
+start_restored() {
+  systemctl restart "$1" && sleep 1 && systemctl is-active --quiet "$1" || { note "上一版 $1 启动失败"; return 1; }
+}
+# Each service ends up as ok, running (it could not be stopped, so its files stay) or broken.
+rollback_runtime() {
+  local failed=0 own=ok core=ok
+  if [[ $role != core && -f $unit_path ]] && ! systemctl stop "$unit"; then
+    own=running
+    note "无法停止 $unit，保留其当前程序、配置和数据"
   fi
-  # Leftover administrator or listener settings would block or override a retried first install.
-  if (( fresh_server_state )); then find "$state" -xdev -mindepth 1 -delete || failed=1; fi
-  rm -f -- "$bin_dir/$binary.new" || failed=1
-  if (( manage_core )); then rm -f -- "$bin_dir/$core_binary.new" || failed=1; fi
+  if (( manage_core )) && [[ -f $core_unit_path ]] && ! systemctl stop "$core_unit"; then
+    core=running
+    note "无法停止 $core_unit，保留其当前程序和配置"
+  fi
+  if [[ $role != core && $own == ok ]]; then
+    if (( !was_enabled )) && [[ -f $unit_path ]]; then systemctl disable "$unit" || failed=1; fi
+    restore_files 0 "$role_path_count" || own=broken
+    if [[ $own == ok ]] && (( state_saved )) && ! restore_state; then
+      own=broken
+      note "无法还原状态数据库 $state_database"
+    fi
+    # Leftover administrator or listener settings would block or override a retried first install.
+    if [[ $own == ok ]] && (( fresh_server_state )); then find "$state" -xdev -mindepth 1 -delete || failed=1; fi
+  fi
+  if (( manage_core )) && [[ $core == ok ]]; then
+    if (( !core_was_enabled )) && [[ -f $core_unit_path ]]; then systemctl disable "$core_unit" || failed=1; fi
+    restore_files "$role_path_count" "${#rollback_paths[@]}" || core=broken
+  fi
+  rm -f -- "$bin_dir/$binary.new" "$bin_dir/$core_binary.new" || note '临时程序文件未能清理'
   systemctl daemon-reload || failed=1
-  if (( core_was_active )); then systemctl restart "$core_unit" || failed=1; fi
-  if (( was_active )); then systemctl start "$unit" || failed=1; fi
-  return "$failed"
+  if [[ $core == broken ]]; then
+    hold_service "$core_unit"
+  elif [[ $core == ok ]] && (( core_was_active )); then
+    start_restored "$core_unit" || failed=1
+  fi
+  if [[ $own == broken ]]; then
+    hold_service "$unit"
+  elif [[ $own == ok ]] && (( was_active )) && [[ $role != core ]]; then
+    if [[ $core == broken ]]; then
+      note "$unit 会重新启动 Core，因此暂不启动"
+    else
+      start_restored "$unit" || failed=1
+    fi
+  fi
+  [[ $failed == 0 && $own == ok && $core == ok ]]
 }
 cleanup() {
   local result=$?
   trap - EXIT
   if (( transaction )); then
     if rollback_runtime; then
-      printf '%s\n' '部署未完成，上一版程序、服务配置和已有数据已恢复。' >&2
+      printf '%s\n' '部署未完成，上一版程序和服务配置已恢复。' >&2
     else
       printf '自动回滚未完整完成，备份保留在 %s\n' "$work/rollback" >&2
       if (( state_saved )); then printf '数据库备份保留在 %s\n' "$state_backup" >&2; fi
@@ -371,7 +443,7 @@ cleanup() {
     fi
   fi
   rm -rf -- "$work"
-  if [[ -n $state_backup ]]; then rm -rf -- "$state_backup"; fi
+  if [[ -n $state_backup && ! -d $state_backup/latest ]]; then rm -rf -- "$state_backup"; fi
   exit "$result"
 }
 trap cleanup EXIT
@@ -386,17 +458,36 @@ save_state() {
   for path in "$state_database" "$state_database-journal"; do
     if [[ -e $path || -L $path ]]; then
       [[ -f $path && ! -L $path ]] || fail "状态数据库须为普通文件：$path"
-      cp -a -- "$path" "$state_backup/" || fail '无法备份状态数据库，请检查磁盘空间'
+      cp -a -- "$path" "$state_backup/" && cmp -s -- "$path" "$state_backup/${path##*/}" || fail '无法备份状态数据库，请检查磁盘空间'
     fi
   done
+  state_saved_at=$(date '+%F %T %z')
   state_saved=1
+}
+available_bytes() { df -PB1 -- "$1" | awk 'NR==2 { print $4 }'; }
+# A rollback needs the backup and one more copy next to it, besides the newest database.
+check_space() {
+  local margin=$((64 << 20)) size=0 path parent=${state%/*}/ available
+  [[ $role != core && -e $state_database ]] || return 0
+  for path in "$state_database" "$state_database-journal"; do
+    if [[ -e $path ]]; then size=$((size + $(stat -c %s -- "$path"))); fi
+  done
+  available=$(available_bytes "$parent")
+  (( available >= 2 * size + margin )) || fail "磁盘空间不足，未做任何更改：$parent 需要 $(( (2 * size + margin) >> 20 )) MiB"
+  if [[ $(stat -c %d -- "$parent") != "$(stat -c %d -- "$state")" ]]; then
+    available=$(available_bytes "$state")
+    (( available >= size + margin )) || fail "磁盘空间不足，未做任何更改：$state 需要 $(( (size + margin) >> 20 )) MiB"
+  fi
 }
 begin_transaction() {
   local path i
-  rollback_paths=("$conf" "$bin_dir/$binary" "$unit_path" "$command_path")
+  if [[ $role != core ]]; then rollback_paths=("$conf" "$bin_dir/$binary" "$unit_path" "$command_path"); fi
+  if [[ $role == agent ]]; then rollback_paths+=("$agent_ca"); fi
+  role_path_count=${#rollback_paths[@]}
   if (( manage_core )); then
-    rollback_paths+=("$core_target" "$bin_dir/$core_binary" "$core_unit_path" "$core_policy_path" "$core_license" "$core_command_path" "$agent_ca")
+    rollback_paths+=("$core_target" "$bin_dir/$core_binary" "$core_unit_path" "$core_policy_path" "$core_license" "$core_command_path")
   fi
+  if [[ $role != core && -x $bin_dir/$binary ]]; then installed_program_version=$("$bin_dir/$binary" version) || installed_program_version=; fi
   mkdir "$work/rollback"
   for i in "${!rollback_paths[@]}"; do
     path=${rollback_paths[i]}
@@ -409,9 +500,12 @@ begin_transaction() {
     if systemctl is-active --quiet "$core_unit"; then core_was_active=1; fi
     if [[ $(systemctl is-enabled "$core_unit" 2>/dev/null) == enabled ]]; then core_was_enabled=1; fi
   fi
-  transaction=1
   # Stop only the services whose executables are being replaced.
-  if (( was_active )); then systemctl stop "$unit"; fi
+  transaction=1
+  if (( was_active )) && ! systemctl stop "$unit"; then
+    transaction=0
+    fail "无法停止 $unit，未做任何更改"
+  fi
   if (( core_was_active )); then systemctl stop "$core_unit"; fi
   save_state
 }
@@ -478,6 +572,27 @@ fi
 if [[ $role != core ]] && ! id "$account" >/dev/null 2>&1; then useradd --system --user-group --shell /usr/sbin/nologin "$account"; fi
 # Name the state parent, as some install versions apply the umask to implicit parents.
 install -d -m 0755 /etc/sing-box-control "$bin_dir" /usr/local/bin "${state%/*}"
+default_state=$state
+configured_state() {
+  local quote="'" text
+  text=$(<"$conf") || return 1
+  sqlite3 -batch -bail -init /dev/null :memory: <<SQL
+.timeout 5000
+SELECT json_extract('${text//$quote/$quote$quote}', '\$.data_dir');
+SQL
+}
+if [[ $role != core && -f $conf ]]; then
+  state=$(configured_state) || fail "无法解析配置：$conf"
+  state=${state:-$default_state}
+  if [[ $state != / ]]; then state=${state%/}; fi
+  [[ $state == /* ]] || fail '配置中的 data_dir 须为绝对路径'
+  state_database=$state/control.db
+  # Check this before running any program that would create a missing database.
+  (( !upgrade )) || [[ -s $state_database ]] || fail "未找到状态数据库，未做任何更改：$state_database"
+  if [[ $state != "$default_state" ]]; then
+    runuser -u "$account" -- test -w "$state" || fail "$account 无法写入状态目录：$state"
+  fi
+fi
 if [[ $role == server && ! -f $conf && ! -L $state ]]; then
   if [[ ! -e $state ]]; then
     fresh_server_state=1
@@ -486,8 +601,10 @@ if [[ $role == server && ! -f $conf && ! -L $state ]]; then
     if [[ -z $stored_file ]]; then fresh_server_state=1; fi
   fi
 fi
-if [[ $role != core ]]; then install -d -m 0700 -o "$account" -g "$account" "$state"; fi
+if [[ $role != core && $state == "$default_state" ]]; then install -d -m 0700 -o "$account" -g "$account" "$state"; fi
 app="$work/package/$binary"
+chmod 0711 "$work" "$work/package"
+as_app() { runuser -u "$account" -- "$app" --config "$conf" "$@"; }
 as_role() {
   if [[ $role == agent && $1 == status ]]; then
     # Match the Agent service's supplementary group when checking the Core socket.
@@ -503,7 +620,10 @@ check_secret() {
 }
 password=
 ticket=
-if [[ $role == server ]] && { [[ ! -f $conf || ! -x $bin_dir/$binary ]] || ! as_role initialized >/dev/null 2>&1; }; then
+if [[ $role == server && $upgrade == 1 ]]; then
+  as_app check || fail '管理端配置或数据预检失败，未做任何更改'
+  as_app initialized || fail '无法确认管理员账号，未做任何更改'
+elif [[ $role == server ]] && { [[ ! -f $conf ]] || ! as_app initialized; }; then
   if [[ -n $password_file ]]; then
     check_secret "$password_file"; IFS= read -r password < "$password_file" || [[ -n $password ]]
   elif (( password_stdin )); then
@@ -560,16 +680,15 @@ if (( manage_core )); then
     core_candidate="$work/core.json"
     install -m 0640 -o root -g sbc-core "$core_config" "$core_candidate"
   fi
-  chmod 0711 "$work" "$work/package"
   runuser -u sbc-core -- "$work/package/$core_binary" -c "$core_candidate" check || fail 'Core 配置预检失败'
   if [[ $role == agent && -f $conf ]]; then
-    runuser -u "$account" -- "$app" --config "$conf" check || fail 'Agent 配置预检失败'
+    as_app check || fail 'Agent 配置预检失败'
   fi
 elif (( agent_only )); then
-  chmod 0711 "$work" "$work/package"
-  runuser -u "$account" -- "$app" --config "$conf" check || fail 'Agent 配置预检失败'
+  as_app check || fail 'Agent 配置预检失败'
 fi
 
+check_space
 begin_transaction
 if [[ -f $work/config.json ]]; then
   if [[ -f $work/agent-ca.pem ]]; then install -m 0640 -o root -g "$account" "$work/agent-ca.pem" "$agent_ca"; fi
@@ -586,6 +705,8 @@ fi
 install -m 0755 "$app" "$bin_dir/$binary.new"
 mv -f -- "$bin_dir/$binary.new" "$bin_dir/$binary"
 install -m 0644 "$work/package/$unit" "$unit_path"
+ln -sfnT -- "$bin_dir/$binary" "$command_path"
+if (( manage_core )); then ln -sfnT -- "$bin_dir/$core_binary" "$core_command_path"; fi
 if [[ $role != core ]] && ! as_role check; then fail '配置预检失败'; fi
 if [[ -n $password ]]; then
   if ! printf '%s\n' "$password" | as_role init --user "$admin"; then fail '管理员初始化失败'; fi
@@ -598,6 +719,14 @@ if [[ -n $ticket ]]; then
   unset ticket
 fi
 systemctl daemon-reload
+if [[ $role != core && $state != "$default_state" && $(systemctl show -p ProtectSystem --value "$unit") == strict ]]; then
+  state_writable=0
+  for path in $(systemctl show -p ReadWritePaths --value "$unit"); do
+    path=${path#[-+]}
+    if [[ $state/ == "${path%/}"/* ]]; then state_writable=1; fi
+  done
+  (( state_writable )) || fail "$unit 未允许写入 $state，请先用 systemctl edit 添加 ReadWritePaths"
+fi
 if (( agent_only )); then agent_start_ns=$(date +%s%N); fi
 if (( manage_core )); then
   systemctl enable "$core_unit" || fail 'Core 服务启用失败'
@@ -607,6 +736,7 @@ if (( manage_core )); then
     systemctl restart "$core_unit" || fail 'Core 服务启动失败'
   fi
 fi
+state_in_use=1
 if [[ $role != core ]] && { ! systemctl enable "$unit" || ! systemctl start "$unit"; }; then fail '服务启动失败'; fi
 sleep 1
 if [[ $role == server ]]; then
@@ -671,8 +801,6 @@ if (( agent_only )); then
   fi
   systemctl is-active --quiet "$unit" || fail '新 Agent 在验收期间退出'
 fi
-ln -sfnT -- "$bin_dir/$binary" "$command_path"
-if (( manage_core )); then ln -sfnT -- "$bin_dir/$core_binary" "$core_command_path"; fi
 if [[ $role != core ]]; then as_role status; fi
 transaction=0
 if [[ ! -f $state/identity.json ]] && (( managed && interactive && !agent_only )); then

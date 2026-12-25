@@ -91,13 +91,14 @@ func run(args []string) error {
 	if args[0] == "check" {
 		return check(c)
 	}
+	if args[0] == "initialized" {
+		return initialized(c)
+	}
 	db, err := core.Open(c.DataDir, c.SQLite)
 	if err != nil {
 		return err
 	}
 	switch args[0] {
-	case "initialized":
-		return server.CheckInitialized(db)
 	case "init":
 		return account(db, args[1:], false)
 	case "admin":
@@ -166,6 +167,18 @@ func check(c core.ServerConfig) error {
 		return err
 	}
 	return server.CheckState(db)
+}
+
+// initialized only reads, as the installer runs it before saving a backup.
+func initialized(c core.ServerConfig) error {
+	db, exists, err := core.Existing(c.DataDir, c.SQLite)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("run init to create the administrator")
+	}
+	return server.CheckInitialized(db)
 }
 
 func account(db core.Store, args []string, reset bool) error {
