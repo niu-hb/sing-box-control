@@ -329,7 +329,7 @@ state_format() {
   sqlite3 -batch -bail -readonly -init /dev/null "$1" <<'SQL'
 .timeout 5000
 SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master
-UNION ALL SELECT substr(value, 1, instr(value, ',')) FROM records WHERE bucket='settings' AND key='model'
+UNION ALL SELECT 'model ' || json_type(value, '$.Version') || ' ' || json_extract(value, '$.Version') FROM records WHERE bucket='settings' AND key='model'
 ORDER BY 1;
 SQL
 }
@@ -339,6 +339,8 @@ state_downgradable() {
   old_series=$(release_series "$installed_program_version") && new_series=$(release_series "$version") &&
     [[ $old_series == "$new_series" ]] || return 1
   old_format=$(state_format "$state_backup/control.db") && new_format=$(state_format "$state_database") || return 1
+  # Only Control stores a model. Without a valid version its data cannot be compared.
+  [[ $role != server ]] || grep -Eq '^model integer [0-9]+$' <<< "$old_format" || return 1
   [[ -n $old_format && $old_format == "$new_format" ]]
 }
 restore_state() {
